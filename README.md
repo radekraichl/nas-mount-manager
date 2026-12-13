@@ -61,6 +61,8 @@ Skripty správce, původní ruční VBS, jednotka Z:, účet a data na serveru z
 
 ## Soubory a nastavení
 
+Pro soubory a složky na N: používá správce [parametry Rclone](https://rclone.org/commands/rclone_mount/) `--file-perms 0777 --dir-perms 0777`. Oprávnění na serveru WebDAV se tím nemění. Starší VBS aktualizujte volbou **1**. Pokud připojení zůstalo aktivní, počkejte na dokončení zápisů a odesílání dat a zvolte **5** pro restart připojení.
+
 | Položka | Účel |
 | --- | --- |
 | `nas.ps1` | Správa klientské automatizace |

@@ -13,8 +13,10 @@ $taskPath = '\'
 $vbsPath = Join-Path $env:USERPROFILE 'rclone-mount.vbs'
 $logPath = Join-Path $env:USERPROFILE 'rclone-nas.log'
 $wscriptPath = Join-Path ([Environment]::SystemDirectory) 'wscript.exe'
-$mountArgs = 'mount nas: N: --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS --log-file "{0}" --log-level INFO' -f $logPath
-$legacyArgs = $mountArgs.Replace('"' + $logPath + '"', $logPath)
+$permissions = '--file-perms 0777 --dir-perms 0777'
+$mountArgs = 'mount nas: N: --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS {0} --log-file "{1}" --log-level INFO' -f $permissions, $logPath
+$managedArgs = @($mountArgs, $mountArgs.Replace("$permissions ", ''))
+$manualArgs = foreach ($line in $managedArgs) { $line.Replace('"' + $logPath + '"', $logPath) }
 $rcPorts = 45859..45868
 $restartCount = 255
 $timeoutSeconds = 45
@@ -120,9 +122,12 @@ function Get-Launcher {
             throw [IO.InvalidDataException]::new('Neznámý port místního řízení ve VBS.')
         }
     }
-    $expected = (New-LauncherText -Exe $exe -Secret $secret -Port $port).TrimEnd()
-    $legacy = (New-LauncherText -Exe $exe -Arguments $legacyArgs).TrimEnd()
-    if ($body -cne $expected -and ($secret -or $body -cne $legacy)) {
+    $variants = $managedArgs
+    if (-not $secret) { $variants += $manualArgs }
+    $expected = foreach ($variant in $variants) {
+        (New-LauncherText -Exe $exe -Secret $secret -Port $port -Arguments $variant).TrimEnd()
+    }
+    if ($body -cnotin $expected) {
         throw [IO.InvalidDataException]::new('Obsah VBS neodpovídá očekávané konfiguraci. Soubor zůstal beze změny.')
     }
     [pscustomobject]@{ Exe = $exe; Secret = $secret; Port = $port; Text = $raw }
@@ -170,7 +175,7 @@ function Test-ProjectProcess {
     param($Process, $Launcher)
     if (-not $Launcher) { return $false }
     $arguments = $Process.CommandLine -replace '^\s*(?:"[^"]+"|\S+)\s+', ''
-    if ($arguments.TrimEnd() -notin @($mountArgs, $legacyArgs)) { return $false }
+    if ($arguments.TrimEnd() -notin ($managedArgs + $manualArgs)) { return $false }
     $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($Process.ParentProcessId)"
     if ($parent -and $parent.Name -eq 'wscript.exe' -and
         $parent.SessionId -eq $sessionId -and $parent.CreationDate -le $Process.CreationDate -and
