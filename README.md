@@ -2,6 +2,18 @@
 
 Správce připojí existující WebDAV přes HTTPS jako disk `N:` (svazek `NAS`) pomocí profilu Rclone `nas:` a ovladače WinFsp. Nastavuje pouze klienta Windows. Místní mapování `Z:` (`\\ubuntuserver\storage` přes SMB) zůstává samostatné.
 
+## Použité technologie
+
+- **Windows PowerShell 5.1** – zobrazuje menu, spravuje připojení a kontroluje jeho stav.
+- **WinGet** – po potvrzení nainstaluje chybějící Rclone a WinFsp.
+- **WebDAV přes HTTPS** – umožňuje číst a zapisovat soubory na NASu přes šifrované spojení.
+- **Rclone** – připojuje úložiště z profilu `nas:` jako disk `N:`.
+- **WinFsp** – umožňuje aplikacím ve Windows pracovat s diskem `N:` jako s běžnou jednotkou.
+- **VFS cache Rclone** – dočasně ukládá čtená a zapisovaná data na místní disk.
+- **Rclone Remote Control (RC)** – umožňuje správci před odpojením zkontrolovat stav zápisů a poté ukončit Rclone.
+- **Plánovač úloh Windows** – spouští připojení při přihlášení uživatele a opakuje pokus při selhání.
+- **Windows Script Host a VBScript** – spouštějí Rclone na pozadí bez viditelného okna terminálu.
+
 ## Požadavky
 
 - Windows 11 a Windows PowerShell 5.1. Spouštějte v běžné interaktivní relaci stejného účtu jako Průzkumník.
