@@ -15,7 +15,7 @@ $logPath = Join-Path $env:USERPROFILE 'rclone-nas.log'
 $wscriptPath = Join-Path ([Environment]::SystemDirectory) 'wscript.exe'
 $mountArgs = 'mount nas: N: --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS --log-file "{0}" --log-level INFO' -f $logPath
 $legacyArgs = $mountArgs.Replace('"' + $logPath + '"', $logPath)
-$rcPort = 55859
+$rcPorts = 45859..45868
 $restartCount = 255
 $timeoutSeconds = 45
 
@@ -45,14 +45,37 @@ function ConvertTo-VbsString {
     '"' + $Value.Replace('"', '""') + '"'
 }
 
+function Test-RcPort {
+    param([int]$Port)
+    $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
+    try {
+        $probe.ExclusiveAddressUse = $true
+        $probe.Start()
+        return $true
+    } catch [Net.Sockets.SocketException] {
+        return $false
+    } finally { $probe.Stop() }
+}
+
+function Get-InstallPort {
+    param($Launcher, $Process)
+    if ($Launcher -and $Launcher.Secret) {
+        if ($Process -or (Test-RcPort $Launcher.Port)) { return $Launcher.Port }
+    }
+    foreach ($candidate in $rcPorts) {
+        if (Test-RcPort $candidate) { return $candidate }
+    }
+    throw 'Pro místní řízení Rclone není dostupný žádný TCP port 45859–45868 na 127.0.0.1.'
+}
+
 function New-LauncherText {
-    param([string]$Exe, [string]$Secret, [string]$Arguments = $mountArgs)
+    param([string]$Exe, [string]$Secret, [string]$Arguments = $mountArgs, [int]$Port)
     $lines = @('Set shell = CreateObject("WScript.Shell")')
     if ($Secret) {
         $lines += @(
             'Set env = shell.Environment("PROCESS")'
             'env("RCLONE_RC") = "true"'
-            ('env("RCLONE_RC_ADDR") = "127.0.0.1:{0}"' -f $rcPort)
+            ('env("RCLONE_RC_ADDR") = "127.0.0.1:{0}"' -f $Port)
             'env("RCLONE_RC_USER") = "nas-local"'
             ('env("RCLONE_RC_PASS") = "{0}"' -f $Secret)
             'env("RCLONE_RC_NO_AUTH") = "false"'
@@ -87,15 +110,22 @@ function Get-Launcher {
     }
     $exe = $Matches[1]
     $secret = ''
+    $port = 0
     if ($body -cmatch '(?m)^env\("RCLONE_RC_PASS"\) = "([0-9a-f]{64})"\r?$') {
         $secret = $Matches[1]
+        if ($body -cmatch '(?m)^env\("RCLONE_RC_ADDR"\) = "127\.0\.0\.1:(\d{5})"\r?$') {
+            $port = [int]$Matches[1]
+        }
+        if ($port -ne 55859 -and $port -notin $rcPorts) {
+            throw [IO.InvalidDataException]::new('Neznámý port místního řízení ve VBS.')
+        }
     }
-    $expected = (New-LauncherText -Exe $exe -Secret $secret).TrimEnd()
+    $expected = (New-LauncherText -Exe $exe -Secret $secret -Port $port).TrimEnd()
     $legacy = (New-LauncherText -Exe $exe -Arguments $legacyArgs).TrimEnd()
     if ($body -cne $expected -and ($secret -or $body -cne $legacy)) {
         throw [IO.InvalidDataException]::new('Obsah VBS neodpovídá očekávané konfiguraci. Soubor zůstal beze změny.')
     }
-    [pscustomobject]@{ Exe = $exe; Secret = $secret; Text = $raw }
+    [pscustomobject]@{ Exe = $exe; Secret = $secret; Port = $port; Text = $raw }
 }
 
 function Test-CurrentUser {
@@ -189,7 +219,7 @@ function Invoke-NasRc {
     param($Launcher, [string]$Endpoint)
     $authorization = 'Basic ' + [Convert]::ToBase64String(
         [Text.Encoding]::ASCII.GetBytes('nas-local:' + $Launcher.Secret))
-    $request = [Net.HttpWebRequest][Net.WebRequest]::Create("http://127.0.0.1:$rcPort/$Endpoint")
+    $request = [Net.HttpWebRequest][Net.WebRequest]::Create("http://127.0.0.1:$($Launcher.Port)/$Endpoint")
     $request.Proxy = $null
     $request.AllowAutoRedirect = $false
     $request.Method = 'POST'
@@ -212,7 +242,9 @@ function Invoke-NasRc {
 function Assert-RcProcess {
     param($Process, $Launcher)
     if (-not $Launcher.Secret) { throw 'Běží původní připojení bez lokálního řízení. Zvolte 1 - Instalovat / aktualizovat (příkaz install). Po dokončení zápisů a uploadů se odhlaste z Windows a znovu přihlaste.' }
-    $listener = @(Get-NetTCPConnection -State Listen -LocalPort $rcPort -ErrorAction SilentlyContinue)
+    # Some Windows providers omit State. Match the bound endpoint and verify core/pid below.
+    $listener = @(Get-NetTCPConnection -LocalPort $Launcher.Port -ErrorAction Stop |
+        Where-Object { $_.RemotePort -eq 0 -and $_.LocalAddress -in @('127.0.0.1', '0.0.0.0') })
     if ($listener.Count -ne 1 -or $listener[0].LocalAddress -ne '127.0.0.1' -or
         $listener[0].OwningProcess -ne $Process.ProcessId) {
         throw 'Lokální řízení tohoto procesu nelze ověřit. Pokud ještě běží původní připojení po aktualizaci, dokončete zápisy a uploady, odhlaste se z Windows a znovu přihlaste.'
@@ -227,6 +259,7 @@ function Start-Nas {
     $process = Get-OwnedMount $Launcher
     if (Test-DriveOccupied) {
         if ($process -and (Test-NasDrive)) {
+            if ($Launcher.Secret) { Assert-RcProcess $process $Launcher }
             if ($Task.State -eq 'Disabled') {
                 Enable-ScheduledTask -TaskName $taskName -TaskPath $taskPath | Out-Null
             }
@@ -234,6 +267,10 @@ function Start-Nas {
             return
         }
         throw 'N: je obsazeno a nelze je ověřit jako připojení NAS.'
+    }
+    if (-not $process -and $Task.State -notin @('Running', 'Queued') -and
+        $Launcher.Secret -and -not (Test-RcPort $Launcher.Port)) {
+        throw "Port 127.0.0.1:$($Launcher.Port) je obsazený nebo rezervovaný. Spusťte volbu 1 pro výběr jiného portu."
     }
     if ($Task.State -eq 'Disabled') {
         Enable-ScheduledTask -TaskName $taskName -TaskPath $taskPath | Out-Null
@@ -335,6 +372,7 @@ function Invoke-RcloneCheck {
     $startInfo.UseShellExecute = $false
     $startInfo.CreateNoWindow = $true
     $startInfo.RedirectStandardOutput = $true
+    $startInfo.StandardOutputEncoding = [Text.Encoding]::UTF8
     $startInfo.RedirectStandardError = $true
     $startInfo.EnvironmentVariables.Remove('RCLONE_LOG_FILE')
     $process = [Diagnostics.Process]::Start($startInfo)
@@ -571,7 +609,9 @@ function Install-Nas {
             $secret = [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
         } finally { $random.Dispose() }
     }
-    $content = New-LauncherText -Exe $exe -Secret $secret
+    $port = Get-InstallPort $Launcher $process
+    Write-Host "Místní řízení Rclone: 127.0.0.1:$port"
+    $content = New-LauncherText -Exe $exe -Secret $secret -Port $port
     $changeFile = -not $Launcher -or $Launcher.Text -cne $content
     $changeTask = -not (Test-TaskSettings $Task)
     if (-not $changeFile -and -not $changeTask) {
@@ -645,7 +685,7 @@ function Install-Nas {
 }
 
 function Uninstall-Nas {
-    param($Task, $Launcher)
+    param($Task, $Launcher, [switch]$Complete)
     if ($Task -or ($Launcher -and $Launcher.Secret)) {
         Stop-Nas $Task $Launcher
     }
@@ -660,7 +700,144 @@ function Uninstall-Nas {
         }
     }
     if ($Launcher -and $Launcher.Secret) { Remove-Item -LiteralPath $vbsPath }
-    Write-Host 'Odinstalace dokončena.'
+    if (-not $Complete) { Write-Host 'Odinstalace dokončena.' }
+}
+
+function Get-PurgeFiles {
+    param([string]$Path, [switch]$Directory)
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Odkaz v cestě: $Path" }
+    $parent = if ($item.PSIsContainer) { $item.Parent } else { $item.Directory }
+    for ($node = $parent; $node; $node = $node.Parent) {
+        if ($node.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Nelze odstranit odkaz ani jeho obsah: $Path"
+        }
+    }
+    if ($item.PSIsContainer -ne [bool]$Directory) { throw "Neočekávaný typ položky: $Path" }
+    if ($Directory) {
+        foreach ($child in Get-ChildItem -LiteralPath $Path -Force) {
+            Get-PurgeFiles $child.FullName -Directory:$child.PSIsContainer
+        }
+    }
+    $item
+}
+
+function Get-PurgePlan {
+    param($Mount)
+    foreach ($root in $env:APPDATA, $env:LOCALAPPDATA, $env:USERPROFILE) {
+        if ($root -notmatch '^[A-Za-z]:\\' -or $root -match '^[NZ]:' -or
+            [IO.DriveInfo]::new($root).DriveType -ne 'Fixed') {
+            throw 'Kompletní odinstalace vyžaduje místní složky uživatele.'
+        }
+    }
+    foreach ($other in Get-CimInstance Win32_Process -Filter "Name='rclone.exe'") {
+        if (-not $Mount -or $other.ProcessId -ne $Mount.ProcessId) {
+            throw 'Běží další proces Rclone. Nejprve jej bezpečně ukončete.'
+        }
+    }
+    $config = Join-Path $env:APPDATA 'rclone\rclone.conf'
+    $cache = Join-Path $env:LOCALAPPDATA 'rclone'
+    $exe = Get-RcloneExe
+    $packages = @()
+    if ($exe) {
+        $paths = Invoke-RcloneCheck $exe 'config paths' -CaptureOutput
+        $lines = $paths.Output -split '\r?\n'
+        if ($paths.ExitCode -ne 0 -or "Config file: $config" -notin $lines -or
+            "Cache dir: $cache" -notin ($lines -replace '^Cache dir:\s+', 'Cache dir: ')) {
+            throw 'Nelze ověřit standardní cesty konfigurace a cache Rclone.'
+        }
+        $profiles = Invoke-RcloneCheck $exe 'listremotes --json' -CaptureOutput
+        if ($profiles.ExitCode -ne 0 -or $profiles.Output.Trim() -notmatch '^\[') {
+            throw 'Nelze ověřit profily Rclone.'
+        }
+        $all = @(foreach ($profile in ($profiles.Output | ConvertFrom-Json)) { $profile })
+        if ($all.Count -gt 1 -or ($all.Count -eq 1 -and ($all[0].name -cne 'nas' -or
+            $all[0].type -ne 'webdav' -or $all[0].source -ne 'file'))) {
+            throw 'Rclone obsahuje jiný profil. Kompletní odinstalace byla odmítnuta.'
+        }
+        $packages += 'Rclone.Rclone'
+    } elseif (Test-Path -LiteralPath $config) {
+        throw 'Bez Rclone nelze bezpečně ověřit obsah konfigurace. Obnovte Rclone v PATH.'
+    }
+    if (Test-WinFsp) { $packages += 'WinFsp.WinFsp' }
+    if ($packages.Count -and -not (Get-Command winget.exe -CommandType Application -ErrorAction SilentlyContinue)) {
+        throw 'Pro kompletní odinstalaci je potřeba WinGet.'
+    }
+    $files = @(
+        foreach ($folder in 'vfs\nas', 'vfsMeta\nas') {
+            Get-PurgeFiles (Join-Path $cache $folder) -Directory
+        }
+        Get-PurgeFiles $logPath
+        Get-PurgeFiles $config
+    )
+    $hash = if (Test-Path -LiteralPath $config) { (Get-FileHash -LiteralPath $config).Hash }
+    [pscustomobject]@{ Files = $files; Packages = $packages; Config = $config; Cache = $cache; Hash = $hash }
+}
+
+function Assert-PurgeCache {
+    param($Plan, $Mount)
+    if (-not $mount -and @($plan.Files | Where-Object {
+        -not $_.PSIsContainer -and $_.FullName -notin @($plan.Config, $logPath)
+    }).Count) {
+        throw 'Odpojená cache obsahuje soubory. Nejprve připojte NAS volbou 1 a dokončete uploady.'
+    }
+}
+
+function Uninstall-NasComplete {
+    param($Task, $Launcher)
+    $mount = Get-StoppableMount $Launcher
+    $plan = Get-PurgePlan $mount
+    Assert-PurgeCache $plan $mount
+    if ($Launcher -and -not $Launcher.Secret) { Write-Warning 'Původní ruční VBS zůstane zachován.' }
+    if (-not $Task -and -not $Launcher -and -not $plan.Files.Count -and -not $plan.Packages.Count) {
+        Write-Host 'Není co odinstalovat.'
+        return
+    }
+    if ($Task) { Write-Host "Odstraní se úloha $taskName." }
+    if ($Launcher -and $Launcher.Secret) { Write-Host "Odstraní se $vbsPath" }
+    if ($plan.Packages.Count) { Write-Host "Odinstalují se balíčky $($plan.Packages -join ', ')." }
+    Write-Host "Odstraní se existující profil nas: včetně přihlášení a konfigurace $($plan.Config)"
+    Write-Host "Odstraní se log $logPath a cache vfs\nas a vfsMeta\nas v $($plan.Cache)."
+    Write-Warning 'Rclone a WinFsp mohou používat i jiné aplikace a uživatelé. Zavřete soubory na N: a dokončete uploady.'
+    if ((Read-Host 'Pro potvrzení napište ODINSTALOVAT') -cne 'ODINSTALOVAT') {
+        Write-Host 'Akce zrušena.'
+        return
+    }
+    $current = Get-PurgePlan $mount
+    Assert-PurgeCache $current $mount
+    if ($mount) {
+        $live = Get-StoppableMount $Launcher
+        if (-not $live -or $live.ProcessId -ne $mount.ProcessId -or $live.CreationDate -ne $mount.CreationDate) {
+            throw 'Proces Rclone se změnil. Opakujte volbu 8.'
+        }
+    }
+    if ($current.Hash -ne $plan.Hash -or ($current.Packages -join ',') -ne ($plan.Packages -join ',')) {
+        throw 'Konfigurace se změnila. Opakujte volbu 8.'
+    }
+    Uninstall-Nas $Task $Launcher -Complete
+    $current = Get-PurgePlan $null
+    Assert-PurgeCache $current $mount
+    if ($current.Hash -ne $plan.Hash) { throw 'Konfigurace se změnila. Soubory zůstaly zachovány.' }
+    foreach ($file in $current.Files) {
+        if ($file.PSIsContainer) { [IO.Directory]::Delete($file.FullName, $false) }
+        else { [IO.File]::Delete($file.FullName) }
+    }
+    foreach ($id in $plan.Packages) {
+        & winget.exe uninstall --id $id --exact --source winget --disable-interactivity | Out-Host
+        $code = $LASTEXITCODE
+        Update-NasPath
+        if ($code -ne 0 -or ($id -eq 'Rclone.Rclone' -and (Get-RcloneExe)) -or
+            ($id -eq 'WinFsp.WinFsp' -and (Test-WinFsp))) {
+            throw "Odinstalaci $id nelze potvrdit (kód $code). Zkontrolujte zbývající programy v menu."
+        }
+    }
+    $remaining = Get-PurgePlan $null
+    $remainingLauncher = Get-Launcher
+    if ((Get-NasTask) -or ($remainingLauncher -and $remainingLauncher.Secret) -or $remaining.Files.Count -or $remaining.Packages.Count) {
+        throw 'Některé součásti zůstaly v systému. Zkontrolujte stav.'
+    }
+    Write-Host 'Kompletní odinstalace dokončena.'
 }
 
 function Show-Status {
@@ -728,6 +905,10 @@ function Invoke-NasAction {
         $launcher = Get-Launcher
         Assert-TaskOwnership $task $launcher
         switch ($Command) {
+            'purge' {
+                if (-not $Interactive) { throw 'Kompletní odinstalace vyžaduje volbu 8 v menu.' }
+                Uninstall-NasComplete $task $launcher
+            }
             'install'   { Install-Nas $task $launcher -Interactive:$Interactive }
             'uninstall' { Uninstall-Nas $task $launcher }
             'start'     { Start-Nas $task $launcher }
@@ -827,18 +1008,20 @@ function Show-NasMenu {
         '5' = 'restart'
         '6' = 'status'
         '7' = 'configure'
+        '8' = 'purge'
     }
     while ($true) {
         Show-MenuStatus
         Write-Host @"
 
 1 - Instalovat / aktualizovat
-2 - Odinstalovat
+2 - Odinstalovat pouze připojení NAS
 3 - Spustit
 4 - Zastavit
 5 - Restartovat
 6 - Podrobný stav a diagnostika
 7 - Nastavit přihlašovací údaje Rclone
+8 - Kompletní odinstalace
 0 - Ukončit
 
 "@
@@ -846,7 +1029,7 @@ function Show-NasMenu {
         if ($null -eq $choice -or $choice.Trim() -eq '0') { return }
         $command = $commands[$choice.Trim()]
         if (-not $command) {
-            Write-Warning 'Neplatná volba. Zadejte číslo 0 až 7.'
+            Write-Warning 'Neplatná volba. Zadejte číslo 0 až 8.'
             continue
         }
         if ($command -in @('uninstall', 'stop', 'restart')) {

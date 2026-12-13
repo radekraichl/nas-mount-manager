@@ -7,7 +7,7 @@ Skript nastavuje profil Rclone `nas:` a spravuje připojení přes WebDAV/HTTPS 
 - Windows 11 a Windows PowerShell 5.1. Spouštějte v běžné interaktivní relaci stejného účtu jako Průzkumník.
 - Windows Script Host a součást VBScript. Pro automatické doplnění Rclone a WinFsp potřebujete WinGet (App Installer) a internet.
 - Existující HTTPS adresa WebDAV, uživatelské jméno a heslo. Profil `nas:` lze vytvořit z menu. Naplánovaná úloha musí mít přístup ke konfiguraci Rclone pod stejným účtem bez interaktivního odemykání. Pro první připojení musí být jednotka `N:` volná.
-- Volný místní TCP port `127.0.0.1:55859` pro ověřované řízení Rclone. Náhodné heslo pro tento port je v uživatelském VBS. Jde o samostatné heslo určené výhradně pro lokální rozhraní Rclone.
+- Instalace ověří dostupnost místního TCP portu na `127.0.0.1` a vybere první volný port z rozsahu `45859–45868`. Funkční port stávající instalace (včetně původního `55859`) zachová. Port a samostatné náhodné heslo pro místní řízení Rclone uloží do uživatelského VBS. Pokud Windows později port rezervuje, spusťte znovu volbu 1.
 
 ## První instalace na novém počítači
 
@@ -48,6 +48,16 @@ Přímý příkaz `install` běží bez dotazů. Při chybějícím profilu nebo
 `stop` a `restart` vyžadují zavření aplikací a souborů používajících `N:` a dokončení zápisů. Skript ověří PID lokálního rozhraní, počká na prázdnou frontu VFS bez hlášených chyb a požádá Rclone o čisté ukončení. Stav fronty nezahrnuje zápisy, které ještě drží otevřené aplikace. Po úspěšném `stop` zůstane úloha zakázaná i po odhlášení nebo restartu počítače; menu proto ukáže automatické spuštění jako vypnuté. Připojení obnoví volba `start`, `restart` nebo `install`. Při neúspěšném zastavení skript vrátí úloze její předchozí stav. Pokud se uvolnění `N:` a ukončení procesu nepotvrdí, `restart` ani `uninstall` nepokračují. Skript nenabízí násilné ukončení. [Rclone Remote Control](https://rclone.org/rc/) · [Implementace čistého ukončení v Rclone](https://github.com/rclone/rclone/blob/v1.76.0/fs/rc/internal.go)
 
 `uninstall` při úspěšném zastavení odstraní úlohu `Rclone NAS` a VBS vytvořený skriptem. Zachová původní ruční soubory, log, VFS cache, konfiguraci remote, Rclone, WinFsp, data a jednotku `Z:`.
+
+### Volba 8 – Kompletní odinstalace
+
+Volba 2 odstraní pouze automatické připojení. Volba 8 navíc smaže místní konfiguraci `rclone.conf` včetně přihlašovacích údajů WebDAV, log a cache `vfs\nas` a `vfsMeta\nas`. Poté přes WinGet odinstaluje Rclone a WinFsp. Tyto programy mohou používat i jiné aplikace nebo uživatelé. Windows může požádat o oprávnění správce.
+
+Zavřete soubory na N: a počkejte na dokončení uploadů. V menu zvolte 8, zkontrolujte výpis a napište přesně `ODINSTALOVAT`. Jiný vstup akci zruší. Kompletní odinstalace je dostupná jen v menu. Příkaz `uninstall` stále odpovídá volbě 2.
+
+Skript odmítne další profily, jiný běžící proces Rclone a nestandardní cesty konfigurace nebo cache. Pokud odpojená cache obsahuje soubory, nejprve použijte volbu 1 a nechte doběhnout uploady. Při chybě WinGet již mohou být místní soubory smazané. Zkontrolujte stav v menu a po odstranění příčiny zopakujte volbu 8.
+
+Skripty správce, původní ruční VBS, jednotka Z:, účet a data na serveru zůstanou zachované. Při nové instalaci volbou 1 bude potřeba znovu nastavit profil WebDAV.
 
 ## Soubory a nastavení
 
