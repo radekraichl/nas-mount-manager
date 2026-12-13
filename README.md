@@ -53,7 +53,7 @@ Přímý příkaz `install` běží bez dotazů. Při chybějícím profilu nebo
 
 Volba 2 odstraní pouze automatické připojení. Volba 8 navíc smaže místní konfiguraci `rclone.conf` včetně přihlašovacích údajů WebDAV, log a cache `vfs\nas` a `vfsMeta\nas`. Poté přes WinGet odinstaluje Rclone a WinFsp. Tyto programy mohou používat i jiné aplikace nebo uživatelé. Windows může požádat o oprávnění správce.
 
-Zavřete soubory na N: a počkejte na dokončení uploadů. V menu zvolte 8, zkontrolujte výpis a napište přesně `ODINSTALOVAT`. Jiný vstup akci zruší. Kompletní odinstalace je dostupná jen v menu. Příkaz `uninstall` stále odpovídá volbě 2.
+Zavřete soubory na N: a počkejte na dokončení uploadů. V menu zvolte 8, zkontrolujte výpis a potvrďte volbu zadáním `Y` nebo `y`. Jiný vstup včetně samotného Enteru akci zruší. Kompletní odinstalace je dostupná jen v menu. Příkaz `uninstall` stále odpovídá volbě 2.
 
 Skript odmítne další profily, jiný běžící proces Rclone a nestandardní cesty konfigurace nebo cache. Pokud odpojená cache obsahuje soubory, nejprve použijte volbu 1 a nechte doběhnout uploady. Při chybě WinGet již mohou být místní soubory smazané. Zkontrolujte stav v menu a po odstranění příčiny zopakujte volbu 8.
 

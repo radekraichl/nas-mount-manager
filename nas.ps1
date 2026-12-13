@@ -564,6 +564,17 @@ function Install-NasDependencies {
     }
 }
 
+function Write-MenuStatus {
+    param([string]$Label, [string]$Value)
+    $color = switch -Regex ($Value) {
+        '^(Nainstalováno|Nastaveno|Zapnuto|Running|Připojen)$|^Běží ' { 'Green'; break }
+        '^(Neúplná konfigurace|Obsazen|Nelze ověřit)' { 'Red'; break }
+        default { 'Yellow' }
+    }
+    Write-Host $Label.PadRight(22) -NoNewline
+    Write-Host $Value -ForegroundColor $color
+}
+
 function Show-NasDependencies {
     $profileState = 'Neověřeno'
     try {
@@ -578,9 +589,9 @@ function Show-NasDependencies {
             $profileState = if (Get-NasRemote $exe) { 'Nastaveno' } else { 'Nenastaveno' }
         } catch { $profileState = 'Nelze ověřit. ' + $_.Exception.Message }
     }
-    Write-Host "Rclone:               $rcloneState"
-    Write-Host "WinFsp:               $fspState"
-    Write-Host "WebDAV profil nas:    $profileState"
+    Write-MenuStatus 'Rclone:' $rcloneState
+    Write-MenuStatus 'WinFsp:' $fspState
+    Write-MenuStatus 'WebDAV profil nas:' $profileState
 }
 
 function Install-Nas {
@@ -800,7 +811,8 @@ function Uninstall-NasComplete {
     Write-Host "Odstraní se existující profil nas: včetně přihlášení a konfigurace $($plan.Config)"
     Write-Host "Odstraní se log $logPath a cache vfs\nas a vfsMeta\nas v $($plan.Cache)."
     Write-Warning 'Rclone a WinFsp mohou používat i jiné aplikace a uživatelé. Zavřete soubory na N: a dokončete uploady.'
-    if ((Read-Host 'Pro potvrzení napište ODINSTALOVAT') -cne 'ODINSTALOVAT') {
+    $reply = [string](Read-Host 'Provést kompletní odinstalaci včetně konfigurace a přihlašovacích údajů? [Y/N]')
+    if ($reply.Trim() -ine 'y') {
         Write-Host 'Akce zrušena.'
         return
     }
@@ -989,13 +1001,13 @@ function Show-MenuStatus {
         }
     } catch { $warnings.Add('Stav jednotky N: nelze ověřit. ' + $_.Exception.Message) }
 
-    Write-Host "`n=== NAS Manager ===`n"
+    Write-Host "`n=== NAS Manager ===`n" -ForegroundColor Cyan
     Show-NasDependencies
-    Write-Host "Instalace NAS:        $installation"
-    Write-Host "Automatické spuštění: $autoStart"
-    Write-Host "Naplánovaná úloha:    $taskState"
-    Write-Host "Proces Rclone:        $processState"
-    Write-Host "Disk N:               $driveState"
+    Write-MenuStatus 'Instalace NAS:' $installation
+    Write-MenuStatus 'Automatické spuštění:' $autoStart
+    Write-MenuStatus 'Naplánovaná úloha:' $taskState
+    Write-MenuStatus 'Proces Rclone:' $processState
+    Write-MenuStatus 'Disk N:' $driveState
     foreach ($warning in $warnings) { Write-Warning $warning }
 }
 
@@ -1012,19 +1024,17 @@ function Show-NasMenu {
     }
     while ($true) {
         Show-MenuStatus
-        Write-Host @"
-
-1 - Instalovat / aktualizovat
-2 - Odinstalovat pouze připojení NAS
-3 - Spustit
-4 - Zastavit
-5 - Restartovat
-6 - Podrobný stav a diagnostika
-7 - Nastavit přihlašovací údaje Rclone
-8 - Kompletní odinstalace
-0 - Ukončit
-
-"@
+        Write-Host
+        Write-Host '1 - Instalovat / aktualizovat' -ForegroundColor Green
+        Write-Host '2 - Odinstalovat pouze připojení NAS' -ForegroundColor Yellow
+        Write-Host '3 - Spustit' -ForegroundColor Green
+        Write-Host '4 - Zastavit' -ForegroundColor Yellow
+        Write-Host '5 - Restartovat' -ForegroundColor Yellow
+        Write-Host '6 - Podrobný stav a diagnostika' -ForegroundColor Cyan
+        Write-Host '7 - Nastavit přihlašovací údaje Rclone' -ForegroundColor Cyan
+        Write-Host '8 - Kompletní odinstalace' -ForegroundColor Red
+        Write-Host '0 - Ukončit'
+        Write-Host
         $choice = Read-Host 'Vyberte akci'
         if ($null -eq $choice -or $choice.Trim() -eq '0') { return }
         $command = $commands[$choice.Trim()]
