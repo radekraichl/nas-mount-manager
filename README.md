@@ -1,6 +1,6 @@
 # Windows NAS Mount Manager
 
-Skript nastavuje profil Rclone `nas:` a spravuje připojení přes WebDAV/HTTPS na jednotku `N:` se svazkem `NAS`. Původní konfiguraci popisuje [NAS-Rclone-Windows.md](NAS-Rclone-Windows.md).
+Správce připojí existující WebDAV přes HTTPS jako disk `N:` (svazek `NAS`) pomocí profilu Rclone `nas:` a ovladače WinFsp. Nastavuje pouze klienta Windows. Místní mapování `Z:` (`\\ubuntuserver\storage` přes SMB) zůstává samostatné.
 
 ## Požadavky
 
@@ -23,29 +23,41 @@ Dvojklikem na `nas.bat` nebo příkazem `.\nas.ps1` bez argumentů otevřete če
 
 Volba **1 – Instalovat / aktualizovat** ověří přístup k WebDAV výpisem kořene bez změny souborů. Pokud profil chybí nebo server odmítne přístup, nabídne průvodce Rclone. Volba **7 – Nastavit přihlašovací údaje Rclone** otevře průvodce i samostatně. Při prvním nastavení použijte HTTPS adresu a typ služby svého WebDAV serveru. Při změně údajů ponechte adresu a typ služby, pokud zůstaly stejné. U položky `pass` zvolte `y` a nové heslo dvakrát zadejte. Rclone zadávané heslo nezobrazuje a údaje uloží do své konfigurace aktuálního účtu. Pokud ověření po uložení selže, můžete údaje opravit volbou 7. Nové údaje použije Rclone při příštím spuštění připojení.
 
-Přímé příkazy jsou dostupné také přes `nas.bat`. Každý příkaz spouštějte samostatně ze složky se skriptem.
+### Menu a přímé příkazy
 
-```powershell
-.\nas.ps1 install
-.\nas.ps1 uninstall -ConfirmUninstall
-.\nas.ps1 start
-.\nas.ps1 stop
-.\nas.ps1 status
-.\nas.ps1 restart
-.\nas.ps1 help
-```
+Příkazy spouštějte jednotlivě ze složky správce. Místo `.\nas.ps1` lze použít `.\nas.bat`. Dávkový soubor spustí Windows PowerShell bez profilu s `-ExecutionPolicy Bypass` pro daný proces a předá argumenty i návratový kód. Systémové nastavení nemění.
 
-Pro přímou odinstalaci je nutný přepínač `-ConfirmUninstall`. Návratový kód `0` značí úspěch a nenulový kód chybu. Pokud výchozí ExecutionPolicy spouštění blokuje a místní pravidla to dovolují, lze použít výjimku omezenou na proces spuštěný tímto příkazem.
+| Volba | Příkaz | Výsledek |
+| --- | --- | --- |
+| 1 | `.\nas.ps1 install` | Vytvoří nebo aktualizuje VBS a úlohu, povolí automatické spuštění a ověří připojení. |
+| 2 | `.\nas.ps1 uninstall -ConfirmUninstall` | Odstraní pouze připojení a jeho automatické spouštění. |
+| 3 | `.\nas.ps1 start` | Povolí úlohu a připojí N:. Běžící připojení neduplikuje. |
+| 4 | `.\nas.ps1 stop` | Odpojí N: a ponechá automatické spuštění vypnuté i po restartu Windows. |
+| 5 | `.\nas.ps1 restart` | Po úspěšném zastavení znovu připojí N: a povolí úlohu. |
+| 6 | `.\nas.ps1 status` | Vypíše podrobnou diagnostiku. |
+| 7 | Pouze menu | Nastaví profil WebDAV. |
+| 8 | Pouze menu | Odstraní také místní konfiguraci, cache, log a programy. |
+| 0 | Pouze menu | Zavře správce a ponechá připojení v aktuálním stavu. |
+| — | `.\nas.ps1 help` | Vypíše nápovědu. |
 
-Přímý příkaz `install` běží bez dotazů. Při chybějícím profilu nebo odmítnutí přístupu skončí s chybou a odkáže na volbu 7.
+Přímé příkazy neotevírají menu. `install` bez dostupných programů, funkčního profilu a přístupu k WebDAV skončí chybou. `uninstall` vyžaduje `-ConfirmUninstall`. Kód `0` znamená úspěch příkazu, nenulový kód chybu. U `status` znamená úspěch dokončenou diagnostiku, disk může být odpojený.
 
-```powershell
-.\nas.bat install
-```
+### Aktualizace připojení
 
-`install` vytváří nebo obnovuje klientskou úlohu a přihlašovací spouštěč. Rozpozná původní konfiguraci podle referenčního dokumentu. Pokud stará instance právě běží a svazek je dostupný, instalace ji ponechá běžet. Dokončete zápisy a uploady, odhlaste se a přihlaste. Až nová instance pod novým VBS nabídne lokální kontrolu cache a řízené odpojení. Po aktualizaci Rclone zopakujte `install`. Pokud běží instance se starou cestou, nová cesta se použije při příštím spuštění úlohy. `install` také znovu povolí automatické připojení, pokud bylo vypnuté volbou `stop`.
+Správce vyžaduje ve VBS i u běžícího procesu oba parametry `--file-perms 0777 --dir-perms 0777`. VBS bez nich odmítne a nepřepíše. Cestu k logu přijme bez uvozovek pouze tehdy, když neobsahuje mezery ani jiné bílé znaky.
 
-`stop` a `restart` vyžadují zavření aplikací a souborů používajících `N:` a dokončení zápisů. Skript ověří PID lokálního rozhraní, počká na prázdnou frontu VFS bez hlášených chyb a požádá Rclone o čisté ukončení. Stav fronty nezahrnuje zápisy, které ještě drží otevřené aplikace. Po úspěšném `stop` zůstane úloha zakázaná i po odhlášení nebo restartu počítače; menu proto ukáže automatické spuštění jako vypnuté. Připojení obnoví volba `start`, `restart` nebo `install`. Při neúspěšném zastavení skript vrátí úloze její předchozí stav. Pokud se uvolnění `N:` a ukončení procesu nepotvrdí, `restart` ani `uninstall` nepokračují. Skript nenabízí násilné ukončení. [Rclone Remote Control](https://rclone.org/rc/) · [Implementace čistého ukončení v Rclone](https://github.com/rclone/rclone/blob/v1.76.0/fs/rc/internal.go)
+Po aktualizaci správce nebo Rclone spusťte volbu **1**. Správce znovu zjistí cestu k `rclone.exe` v PATH a při generování VBS vždy doplní uvozovky kolem cesty k logu. Funkční připojení ponechá běžet. Nová cesta a změny profilu se projeví při příštím spuštění Rclone.
+
+- **Dosavadní připojení se správou přes místní rozhraní** lze po dokončení zápisů obnovit volbou **5**.
+- **Původní ruční připojení bez místního řízení** nelze přes správce čistě zastavit. Po aktualizaci dokončete zápisy a odesílání dat, odhlaste se z Windows a znovu se přihlaste. Potom ověřte připojení volbou **6**. Starý `rclone-mount.ps1` úloha nepoužívá.
+
+### Bezpečné odpojení
+
+**Před zastavením, restartem a odinstalací zavřete soubory na N: a počkejte na dokončení uploadů.** Fronta VFS nezahrnuje zápisy, které ještě drží otevřené aplikace. Přímé příkazy `stop` a `restart` nečekají na potvrzení.
+
+Správce dočasně zakáže úlohu, ověří PID přes [místní rozhraní Rclone](https://rclone.org/rc/) (`core/pid`), zkontroluje frontu a chyby přes `vfs/stats` a požádá o ukončení přes `core/quit`. Ověří také zánik procesu a uvolnění N:. Samotné zastavení WScriptu nestačí. Při neúspěchu se pokusí obnovit původní stav úlohy. Restart ani odinstalace pak nepokračují. Správce procesy násilně neukončuje.
+
+### Volba 2 – Odinstalace připojení
 
 `uninstall` při úspěšném zastavení odstraní úlohu `Rclone NAS` a VBS vytvořený skriptem. Zachová původní ruční soubory, log, VFS cache, konfiguraci remote, Rclone, WinFsp, data a jednotku `Z:`.
 
@@ -61,16 +73,44 @@ Skripty správce, původní ruční VBS, jednotka Z:, účet a data na serveru z
 
 ## Soubory a nastavení
 
-Pro soubory a složky na N: používá správce [parametry Rclone](https://rclone.org/commands/rclone_mount/) `--file-perms 0777 --dir-perms 0777`. Oprávnění na serveru WebDAV se tím nemění. Starší VBS aktualizujte volbou **1**. Pokud připojení zůstalo aktivní, počkejte na dokončení zápisů a odesílání dat a zvolte **5** pro restart připojení.
-
-| Položka | Účel |
+| Soubor | Účel |
 | --- | --- |
-| `nas.ps1` | Správa klientské automatizace |
-| `$env:USERPROFILE\rclone-mount.vbs` | Skryté spuštění Rclone přes `wscript.exe` a předání jeho návratového kódu |
-| `$env:USERPROFILE\rclone-nas.log` | Log Rclone na úrovni INFO |
-| `\Rclone NAS` | Úloha v kořeni Plánovače, běží při přihlášení aktuálního uživatele s běžnými právy |
+| `nas.bat` a `nas.ps1` | Spouštěč a správce připojení |
+| `$env:USERPROFILE\rclone-mount.vbs` | Generovaný spouštěč s absolutní cestou k EXE a údaji pro místní řízení. **Nesdílejte jeho obsah.** |
+| `$env:USERPROFILE\rclone-nas.log` | Provozní log Rclone v UTF-8 |
+| `$env:APPDATA\rclone\rclone.conf` | Výchozí konfigurace Rclone včetně profilu WebDAV |
+| `$env:LOCALAPPDATA\rclone` | Výchozí umístění cache, zejména `vfs\nas` a `vfsMeta\nas` |
 
-Úloha nemá časový limit, povoluje běh na baterii a čeká na dostupnost plánovaného spuštění. Souběžné spuštění ignoruje. Po selhání je nastaveno až 255 pokusů po jedné minutě. Hodnota 255 odpovídá maximální hodnotě typu ve schématu Plánovače. Skript po zápisu čte nastavení zpět. [Počet opakování](https://learn.microsoft.com/en-us/windows/win32/taskschd/taskschedulerschema-count-restarttype-element) · [Interval opakování](https://learn.microsoft.com/en-us/windows/win32/taskschd/taskschedulerschema-interval-restarttype-element)
+### Spuštění bez terminálového okna
+
+Úloha `\Rclone NAS` spouští pouze `wscript.exe` s cestou k VBS v uvozovkách. VBS nastaví místní řízení v prostředí procesu, sestaví příkaz s uvozenou cestou k EXE a zavolá `shell.Run(command, 0, True)`. Hodnota `0` skryje okno, `True` počká na dokončení. `WScript.Quit` předá návratový kód Plánovači. Samotné `--no-console` ani `-WindowStyle Hidden` v původní konfiguraci viditelnému oknu nezabránily.
+
+Příklad argumentů po rozbalení cest pro účet `radek`. Správce dosadí skutečný profil uživatele a ve VBS zdvojí vnitřní uvozovky.
+
+```text
+mount nas: N: --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS --file-perms 0777 --dir-perms 0777 --log-file "C:\Users\radek\rclone-nas.log" --log-level INFO
+```
+
+| [Parametry Rclone](https://rclone.org/commands/rclone_mount/) | Význam |
+| --- | --- |
+| `mount nas: N: --no-console` | Připojení vzdáleného profilu na N: s požadavkem na běh bez konzole |
+| `--vfs-cache-mode full` | Místní cache pro čtení i zápis |
+| `--vfs-cache-max-size 5G --vfs-cache-max-age 24h` | Cílová velikost cache a stáří nepoužívaných položek. Velikost může být dočasně překročena. |
+| `--volname NAS` | Název svazku v Průzkumníku |
+| `--file-perms 0777 --dir-perms 0777` | Režim souborů a složek na připojeném disku. Oprávnění na serveru WebDAV se nemění. |
+| `--log-file … --log-level INFO` | Zápis do uživatelského logu na úrovni INFO |
+
+### Plánovač úloh
+
+| Nastavení | Hodnota |
+| --- | --- |
+| Spouštěč a účet | Při přihlášení aktuálního uživatele, `Interactive`, `Limited` |
+| `ExecutionTimeLimit` / `MultipleInstances` | `PT0S` (bez limitu) / `IgnoreNew` |
+| `DisallowStartIfOnBatteries` / `StopIfGoingOnBatteries` | `False` / `False` |
+| `StartWhenAvailable` / `RunOnlyIfNetworkAvailable` | `True` / `False` |
+| [RestartCount](https://learn.microsoft.com/en-us/windows/win32/taskschd/taskschedulerschema-count-restarttype-element) / [RestartInterval](https://learn.microsoft.com/en-us/windows/win32/taskschd/taskschedulerschema-interval-restarttype-element) | Až 255 pokusů po jedné minutě (`PT1M`) při selhání |
+
+Po zápisu správce načte úlohu znovu a ověří uložená nastavení.
 
 ## Diagnostika a ověření
 
@@ -80,6 +120,32 @@ Pro soubory a složky na N: používá správce [parametry Rclone](https://rclon
 Get-Content -LiteralPath "$env:USERPROFILE\rclone-nas.log" -Encoding UTF8 -Tail 30
 ```
 
-Při kolizi s cizím `N:` nebo s nerozpoznanou úlohou či VBS skript operaci odmítne. Pro spuštění a jednotlivé fáze zastavení používá čekací limit 45 sekund. Nedostupný server, blokované Windows API nebo obsazený lokální port se mohou projevit chybou nebo nepotvrzeným stavem.
+Při funkčním připojení očekávejte úlohu `Running`, odpovídající PID a dostupný svazek `NAS` v Průzkumníku. Stav instalace může být také neúplný nebo neznámý, pokud nelze ověřit úlohu či VBS. Pro spuštění a jednotlivé fáze zastavení používá správce limit 45 sekund.
 
-Ve Windows PowerShellu 5.1 byla ověřena syntaxe, nápověda, rozpoznání původního a generovaného VBS, uvozování cest s mezerami, atomická výměna souboru a odmítnutí cizího VBS v izolovaném testu. Simulace ověřila opakovaný start, odmítnutí cizí jednotky a pořadí kroků čistého zastavení. V dostupném prostředí Plánovač i dotaz na procesy odmítly přístup a Rclone nebylo v `PATH`. Akceptační scénáře s živým NASem proto nebyly provedeny. Patří sem čistá instalace, živá migrace a opakovaná instalace, spuštění bez terminálu, ověření v Průzkumníku, připojení po přihlášení či restartu Windows, stop a nový start, kolize `N:`, restart při selhání, odinstalace a obnova cesty k EXE.
+Doplňkové kontroly v PowerShellu pod stejným účtem jako Průzkumník:
+
+```powershell
+(Get-Command rclone.exe).Source
+Get-ScheduledTask -TaskPath '\' -TaskName 'Rclone NAS' | Select-Object TaskName, State
+(Get-ScheduledTask -TaskPath '\' -TaskName 'Rclone NAS').Settings | Format-List *
+Get-ScheduledTaskInfo -TaskPath '\' -TaskName 'Rclone NAS'
+Test-Path -LiteralPath 'N:\'
+```
+
+### Časté potíže
+
+| Projev | Co zkontrolovat |
+| --- | --- |
+| `mountpoint path already exists: N:` | N: už může používat jiná jednotka. Ověřte vlastníka připojení. Správce cizí mapování nepřevezme. |
+| Nerozpoznaná úloha nebo VBS | Prověřte původ souboru a akci úlohy. Správce cizí konfiguraci odmítne přepsat. |
+| `80070002` při spuštění VBS | Ověřte cestu k EXE a spusťte volbu 1. Do argumentů úlohy patří jen uvozená cesta k VBS. |
+| `0xC000013A` | Proces byl přerušen. Zkontrolujte historii úlohy a log ve stejném čase. Kód sám neurčuje příčinu. |
+| `poll-interval is not supported` | Daný WebDAV nepodporuje tento způsob sledování změn. Ověřte dostupnost N: samostatně. |
+| HTTP 401 nebo 403 | Volbou 7 ověřte účet a heslo. Zkontrolujte také oprávnění účtu na serveru. |
+| Chyba HTTPS nebo časový limit | Zkontrolujte adresu, certifikát serveru a síť. Při nedostupném místním portu zopakujte volbu 1. |
+
+### Rozsah ověření
+
+Ve Windows PowerShellu 5.1 prošlo 14 izolovaných scénářů pro rozpoznání VBS a simulovaného procesu. Kontroly zahrnuly cesty s mezerami, chybějící nebo změněná oprávnění a cizí argumenty. V uživatelské relaci Windows správce rozpoznal existující VBS, běžící úlohu, proces i připojený disk N:. Menu se zavřelo volbou 0.
+
+Při této úpravě se na živém NASu netestovala instalace, aktualizace cesty k EXE, spuštění bez okna, přihlášení po restartu Windows, zastavení, opětovné spuštění, kolize N:, restart po selhání ani odinstalace.

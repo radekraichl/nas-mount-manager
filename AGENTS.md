@@ -2,7 +2,7 @@
 
 ## Cíl projektu
 
-Vytvoř jednoduchý PowerShell skript `nas.ps1` pro instalaci, odinstalaci, spuštění a zastavení vzdáleného NASu ve Windows 11. Referenční dokumentace existující funkční konfigurace je `NAS-Rclone-Windows.md`. Před implementací ji přečti. Zachovej ověřený způsob připojení; nevytvářej novou serverovou konfiguraci.
+Vytvoř jednoduchý PowerShell skript `nas.ps1` pro instalaci, odinstalaci, spuštění a zastavení vzdáleného NASu ve Windows 11. Referenční dokumentace je v `README.md`. Před implementací ji přečti. Zachovej ověřený způsob připojení a nevytvářej novou serverovou konfiguraci.
 
 ## Rozhraní — interaktivní konzolové menu
 
@@ -40,7 +40,7 @@ Zachovej také volitelné přímé příkazy pro automatizaci:
 
 ```powershell
 .\nas.ps1 install
-.\nas.ps1 uninstall
+.\nas.ps1 uninstall -ConfirmUninstall
 .\nas.ps1 start
 .\nas.ps1 stop
 .\nas.ps1 status
@@ -79,7 +79,7 @@ WScript.Quit exitCode
 Parametry připojení:
 
 ```text
-mount nas: N: --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS --log-file "<absolute log path>" --log-level INFO
+mount nas: N: --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS --file-perms 0777 --dir-perms 0777 --log-file "<absolute log path>" --log-level INFO
 ```
 
 Nevkládej celý příkaz Rclone jako argument naplánované úlohy: předchozí pokus selhal chybou 80070002 kvůli předávání uvozovek. Akce úlohy má spouštět pouze `wscript.exe` s řádně uvozenou cestou k VBS. Cestu k Rclone zjisti pomocí `Get-Command rclone.exe` a ověř, že soubor existuje. Nezakóduj konkrétní verzi WinGet ani jméno uživatele. Opakovaná instalace má umět obnovit cestu po aktualizaci Rclone.
@@ -90,7 +90,7 @@ Nevkládej celý příkaz Rclone jako argument naplánované úlohy: předchozí
 - Zkontroluj existující úlohu, VBS a obsazení N:. Pokud konfigurace nepatří tomuto projektu nebo není bezpečně rozpoznatelná, nepřepisuj ji bez potvrzení. Existující popsanou konfiguraci podporuj jako migraci.
 - Vygeneruj VBS a vytvoř nebo aktualizuj naplánovanou úlohu. Použij nativní cmdlety ScheduledTasks.
 - Spouštěč: přihlášení aktuálního uživatele. Nastavení: ExecutionTimeLimit PT0S, MultipleInstances IgnoreNew, povolit běh na baterii, StartWhenAvailable True, RunOnlyIfNetworkAvailable False.
-- Nastav restart při selhání po jedné minutě; ověř podporovaný rozsah RestartCount (původně bylo požadováno 999, skutečná uložená hodnota nebyla potvrzena). Nepředstírej úspěch při odmítnutí hodnoty.
+- Nastav restart při selhání po jedné minutě s hodnotou RestartCount 255. Ověř uložená nastavení a nepředstírej úspěch při odmítnutí hodnoty.
 - Po instalaci spusť úlohu a s omezeným timeoutem ověř dostupnost N: a stav procesu. Pokud je konfigurace již funkční a beze změn, zbytečně ji nerestartuj.
 - Při selhání zachovej nebo obnov původní konfiguraci, pokud je to bezpečné; vypiš skutečný stav.
 

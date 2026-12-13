@@ -13,10 +13,11 @@ $taskPath = '\'
 $vbsPath = Join-Path $env:USERPROFILE 'rclone-mount.vbs'
 $logPath = Join-Path $env:USERPROFILE 'rclone-nas.log'
 $wscriptPath = Join-Path ([Environment]::SystemDirectory) 'wscript.exe'
-$permissions = '--file-perms 0777 --dir-perms 0777'
-$mountArgs = 'mount nas: N: --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS {0} --log-file "{1}" --log-level INFO' -f $permissions, $logPath
-$managedArgs = @($mountArgs, $mountArgs.Replace("$permissions ", ''))
-$manualArgs = foreach ($line in $managedArgs) { $line.Replace('"' + $logPath + '"', $logPath) }
+$mountArgs = 'mount nas: N: --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS --file-perms 0777 --dir-perms 0777 --log-file "{0}" --log-level INFO' -f $logPath
+$acceptedMountArgs = @($mountArgs)
+if ($logPath -notmatch '\s') {
+    $acceptedMountArgs += $mountArgs.Replace('"' + $logPath + '"', $logPath)
+}
 $rcPorts = 45859..45868
 $restartCount = 255
 $timeoutSeconds = 45
@@ -122,13 +123,11 @@ function Get-Launcher {
             throw [IO.InvalidDataException]::new('Neznámý port místního řízení ve VBS.')
         }
     }
-    $variants = $managedArgs
-    if (-not $secret) { $variants += $manualArgs }
-    $expected = foreach ($variant in $variants) {
+    $expected = foreach ($variant in $acceptedMountArgs) {
         (New-LauncherText -Exe $exe -Secret $secret -Port $port -Arguments $variant).TrimEnd()
     }
     if ($body -cnotin $expected) {
-        throw [IO.InvalidDataException]::new('Obsah VBS neodpovídá očekávané konfiguraci. Soubor zůstal beze změny.')
+        throw [IO.InvalidDataException]::new('Obsah VBS neodpovídá očekávané konfiguraci. Zkontrolujte šablonu a povinné parametry --file-perms 0777 --dir-perms 0777. Soubor zůstal beze změny.')
     }
     [pscustomobject]@{ Exe = $exe; Secret = $secret; Port = $port; Text = $raw }
 }
@@ -175,7 +174,7 @@ function Test-ProjectProcess {
     param($Process, $Launcher)
     if (-not $Launcher) { return $false }
     $arguments = $Process.CommandLine -replace '^\s*(?:"[^"]+"|\S+)\s+', ''
-    if ($arguments.TrimEnd() -notin ($managedArgs + $manualArgs)) { return $false }
+    if ($arguments.TrimEnd() -cnotin $acceptedMountArgs) { return $false }
     $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($Process.ParentProcessId)"
     if ($parent -and $parent.Name -eq 'wscript.exe' -and
         $parent.SessionId -eq $sessionId -and $parent.CreationDate -le $Process.CreationDate -and
