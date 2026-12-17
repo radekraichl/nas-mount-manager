@@ -14,7 +14,7 @@ $taskPath = '\'
 $vbsPath = Join-Path $env:USERPROFILE 'rclone-mount.vbs'
 $logPath = Join-Path $env:USERPROFILE 'rclone-nas.log'
 $wscriptPath = Join-Path ([Environment]::SystemDirectory) 'wscript.exe'
-$mountArgs = 'mount nas: N: --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS --file-perms 0777 --dir-perms 0777 --log-file "{0}" --log-level INFO' -f $logPath
+$mountArgs = 'mount nas: N: --network-mode --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS --file-perms 0777 --dir-perms 0777 --log-file "{0}" --log-level INFO' -f $logPath
 $acceptedMountArgs = @($mountArgs)
 if ($logPath -notmatch '\s') {
     $acceptedMountArgs += $mountArgs.Replace('"' + $logPath + '"', $logPath)
@@ -34,7 +34,7 @@ function Set-MountProfile {
         $script:remoteName = 'nas-sftp-remote'
         $script:drive = 'M:'
         $script:volumeName = 'NAS-SFTP'
-        $script:mountArgs = 'mount nas-sftp-remote:/srv/storage M: --no-console --vfs-cache-mode full --file-perms 0777 --dir-perms 0777 --volname NAS-SFTP --log-file "{0}" --log-level INFO' -f $script:logPath
+        $script:mountArgs = 'mount nas-sftp-remote:/srv/storage M: --network-mode --no-console --vfs-cache-mode full --file-perms 0777 --dir-perms 0777 --volname NAS-SFTP --log-file "{0}" --log-level INFO' -f $script:logPath
         $script:capacityEnabled = $false
     } else {
         $script:taskName = 'Rclone NAS'
@@ -42,16 +42,19 @@ function Set-MountProfile {
         $script:logPath = Join-Path $env:USERPROFILE 'rclone-nas.log'
         $script:remoteName = 'nas'
         $script:drive = 'N:'
-        $script:volumeName = 'NAS-WEBDAV'
-        $script:mountArgs = 'mount nas: N: --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS-WEBDAV --file-perms 0777 --dir-perms 0777 --log-file "{0}" --log-level INFO' -f $script:logPath
+        $script:volumeName = 'NAS'
+        $script:mountArgs = 'mount nas: N: --network-mode --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS --file-perms 0777 --dir-perms 0777 --log-file "{0}" --log-level INFO' -f $script:logPath
         $script:capacityEnabled = $true
     }
     $script:acceptedMountArgs = @($script:mountArgs)
     if ($script:logPath -notmatch '\s') { $script:acceptedMountArgs += $script:mountArgs.Replace('"' + $script:logPath + '"', $script:logPath) }
+    $legacyArgs = $script:mountArgs.Replace(' --network-mode', '')
+    $script:acceptedMountArgs += $legacyArgs
+    if ($script:logPath -notmatch '\s') { $script:acceptedMountArgs += $legacyArgs.Replace('"' + $script:logPath + '"', $script:logPath) }
     if ($Name -eq 'webdav') {
-        $legacyArgs = $script:mountArgs.Replace('--volname NAS-WEBDAV', '--volname NAS')
-        $script:acceptedMountArgs += $legacyArgs
-        if ($script:logPath -notmatch '\s') { $script:acceptedMountArgs += $legacyArgs.Replace('"' + $script:logPath + '"', $script:logPath) }
+        $legacyLabelArgs = $legacyArgs.Replace('--volname NAS ', '--volname NAS-WEBDAV ')
+        $script:acceptedMountArgs += $legacyLabelArgs
+        if ($script:logPath -notmatch '\s') { $script:acceptedMountArgs += $legacyLabelArgs.Replace('"' + $script:logPath + '"', $script:logPath) }
     }
 }
 Set-MountProfile 'webdav'
@@ -59,19 +62,19 @@ Set-MountProfile 'webdav'
 function Show-Help {
     @"
 Správa nezávislých připojení WebDAV (N:) a SFTP (M:) v aktuální relaci Windows.
-.\nas.ps1
-.\nas.ps1 install
-.\nas.ps1 install-sftp
-.\nas.ps1 uninstall -ConfirmUninstall
-.\nas.ps1 start
-.\nas.ps1 start-sftp
-.\nas.ps1 stop
-.\nas.ps1 stop-sftp
-.\nas.ps1 status
-.\nas.ps1 status-sftp
-.\nas.ps1 restart
-.\nas.ps1 restart-sftp
-.\nas.ps1 help
+& '.\nas mount.ps1'
+& '.\nas mount.ps1' install
+& '.\nas mount.ps1' install-sftp
+& '.\nas mount.ps1' uninstall -ConfirmUninstall
+& '.\nas mount.ps1' start
+& '.\nas mount.ps1' start-sftp
+& '.\nas mount.ps1' stop
+& '.\nas mount.ps1' stop-sftp
+& '.\nas mount.ps1' status
+& '.\nas mount.ps1' status-sftp
+& '.\nas mount.ps1' restart
+& '.\nas mount.ps1' restart-sftp
+& '.\nas mount.ps1' help
 
 Volba 10 v menu nastaví nebo změní přihlášení k WebDAV. SFTP použije aliasy SSH
 oracle a nas-remote z %USERPROFILE%\.ssh\config; tento soubor automaticky nemění.
@@ -307,7 +310,7 @@ function Get-Launcher {
         }
     }
     if ($body -cnotin $expected) {
-        throw [IO.InvalidDataException]::new('Obsah VBS neodpovídá očekávané konfiguraci. Zkontrolujte šablonu a povinné parametry --file-perms 0777 --dir-perms 0777. Soubor zůstal beze změny.')
+            throw [IO.InvalidDataException]::new('Obsah VBS neodpovídá očekávané konfiguraci. Zkontrolujte povinné parametry --network-mode, --file-perms 0777 a --dir-perms 0777. Soubor zůstal beze změny.')
     }
     [pscustomobject]@{ Exe = $exe; Secret = $secret; Port = $port; Text = $raw }
 }
@@ -407,10 +410,14 @@ function Test-NasDrive {
     if (($script:drive + '\') -notin [Environment]::GetLogicalDrives()) { return $false }
     $driveInfo = [IO.DriveInfo]::new($script:drive.Substring(0,1))
     try {
-        return $driveInfo.IsReady -and $driveInfo.DriveType -eq [IO.DriveType]::Fixed -and
-            $driveInfo.DriveFormat -eq 'FUSE-rclone' -and
-            ($driveInfo.VolumeLabel -eq $script:volumeName -or
-                ($script:profileName -eq 'webdav' -and $driveInfo.VolumeLabel -eq 'NAS'))
+        $knownLabels = @($script:volumeName)
+        if ($script:profileName -eq 'webdav') { $knownLabels += 'NAS-WEBDAV' }
+        $driveTypeKnown = $driveInfo.DriveType -eq [IO.DriveType]::Fixed -and $driveInfo.VolumeLabel -in $knownLabels
+        # Network-mode FUSE drives can report Network with no volume label.
+        $networkModeDrive = $driveInfo.DriveType -eq [IO.DriveType]::Network -and
+            ([string]::IsNullOrWhiteSpace($driveInfo.VolumeLabel) -or $driveInfo.VolumeLabel -in $knownLabels)
+        return $driveInfo.IsReady -and $driveInfo.DriveFormat -eq 'FUSE-rclone' -and
+            ($driveTypeKnown -or $networkModeDrive)
     } catch [IO.IOException] { return $false }
 }
 
@@ -879,6 +886,7 @@ function Install-Nas {
     $content = New-LauncherText -Exe $exe -Secret $secret -Port $port
     $changeFile = -not $Launcher -or $Launcher.Text -cne $content
     $changeTask = -not (Test-TaskSettings $Task)
+    $requiresNetworkModeRestart = $mounted -and $process.CommandLine -notmatch '(?:^|\s)--network-mode(?:\s|$)'
     if (-not $changeFile -and -not $changeTask) {
         Start-Nas $Task $Launcher
         return
@@ -913,9 +921,13 @@ function Install-Nas {
         $newLauncher = Get-Launcher
         Assert-TaskOwnership $newTask $newLauncher
         if (-not (Test-TaskSettings $newTask)) { throw 'Plánovač neuložil požadované nastavení úlohy.' }
-        $startAttempted = -not $mounted
+        $startAttempted = -not $mounted -or $requiresNetworkModeRestart
+        if ($requiresNetworkModeRestart) {
+            Stop-Nas $Task $Launcher
+            $newTask = Get-NasTask
+        }
         Start-Nas $newTask $newLauncher
-        if ($mounted -and (-not $Launcher -or -not $Launcher.Secret -or $Launcher.Exe -ne $exe)) {
+        if ($mounted -and -not $requiresNetworkModeRestart -and (-not $Launcher -or -not $Launcher.Secret -or $Launcher.Exe -ne $exe)) {
             Write-Host 'Běžící připojení zůstalo aktivní. Nový VBS se použije při příštím spuštění úlohy.'
         }
         Write-Host "Instalace ověřena. Opakování po selhání: $restartCount pokusů po jedné minutě."
@@ -944,6 +956,14 @@ function Install-Nas {
                 }
             } elseif ($startAttempted -and $Task -and $Task.State -ne 'Disabled') {
                 Enable-ScheduledTask -TaskName $taskName -TaskPath $taskPath | Out-Null
+            }
+            if ($requiresNetworkModeRestart -and $Launcher) {
+                if ($Task -and $Task.State -ne 'Disabled') {
+                    Enable-ScheduledTask -TaskName $taskName -TaskPath $taskPath | Out-Null
+                }
+                $restoredTask = Get-NasTask
+                $restoredLauncher = Get-Launcher
+                Start-Nas $restoredTask $restoredLauncher
             }
             Write-Warning 'Původní klientská konfigurace byla zachována nebo obnovena.'
         } catch {
@@ -1147,6 +1167,9 @@ function Show-Status {
     if ($processes.Count) {
         foreach ($process in $processes) { Write-Host ('Proces Rclone:'.PadRight(38)) -NoNewline; Write-Host ("Běží (PID {0})" -f $process.ProcessId) -ForegroundColor Green }
     } else { Write-Host ('Proces Rclone:'.PadRight(38)) -NoNewline; Write-Host 'Neběží nebo nelze ověřit' -ForegroundColor Yellow }
+    $networkModeState = if (-not $processes.Count) { 'Proces neběží' } elseif ($processes | Where-Object { $_.CommandLine -notmatch '(?:^|\s)--network-mode(?:\s|$)' }) { 'Chybí' } else { 'Používá se' }
+    Write-Host ('Parametr --network-mode:'.PadRight(38)) -NoNewline
+    Write-Host $networkModeState -ForegroundColor $(if ($networkModeState -eq 'Používá se') { 'Green' } elseif ($networkModeState -eq 'Chybí') { 'Red' } else { 'Yellow' })
     $occupied = Test-DriveOccupied
     $mounted = Test-NasDrive
     Write-Host (('Disk {0}' -f $drive).PadRight(38)) -NoNewline
@@ -1172,14 +1195,14 @@ function Invoke-NasAction {
         return
     }
     if ($Command -eq 'uninstall' -and -not $UninstallConfirmed) {
-        throw 'Odinstalaci potvrďte v menu nebo příkazem .\nas.ps1 uninstall -ConfirmUninstall.'
+        throw "Odinstalaci potvrďte v menu nebo příkazem & '.\nas mount.ps1' uninstall -ConfirmUninstall."
     }
     $mutex = [Threading.Mutex]::new($false, ('Global\RcloneNas-' + $identity.User.Value))
     $locked = $false
     try {
         try { $locked = $mutex.WaitOne(0) }
         catch [Threading.AbandonedMutexException] { $locked = $true }
-        if (-not $locked) { throw 'Jiný příkaz nas.ps1 právě mění konfiguraci nebo připojení.' }
+        if (-not $locked) { throw 'Jiný příkaz nas mount.ps1 právě mění konfiguraci nebo připojení.' }
         if ($Command -eq 'configure') {
             $exe = Get-RcloneExe
             if (-not $exe) { throw 'rclone.exe nebyl nalezen v PATH nebo jeho soubor neexistuje.' }
@@ -1218,6 +1241,7 @@ function Show-MenuStatus {
     $taskState = 'Neznámý stav'
     $autoStart = 'Neznámý stav'
     $processState = 'Neznámý stav'
+    $networkModeState = 'Neznámý stav'
     $driveState = 'Neznámý stav'
     $profileState = 'Neověřeno'
     $warnings = [Collections.Generic.List[string]]::new()
@@ -1259,6 +1283,7 @@ function Show-MenuStatus {
     try {
         $process = Get-OwnedMount $launcher
         $processState = if ($process) { "Běží (PID $($process.ProcessId))" } else { 'Neběží' }
+        $networkModeState = if (-not $process) { 'Proces neběží' } elseif ($process.CommandLine -match '(?:^|\s)--network-mode(?:\s|$)') { 'Používá se' } else { 'Chybí' }
     } catch { $warnings.Add('Proces NASu nelze ověřit. ' + $_.Exception.Message) }
 
     try {
@@ -1299,6 +1324,7 @@ function Show-MenuStatus {
     Write-MenuStatus 'Automatické spuštění:' $autoStart
     Write-MenuStatus 'Naplánovaná úloha:' $taskState
     Write-MenuStatus 'Proces Rclone:' $processState
+    Write-MenuStatus '--network-mode:' $networkModeState
     foreach ($warning in $warnings) { Write-Warning $warning }
 }
 
