@@ -512,7 +512,7 @@ function Test-NasDrive {
     $driveInfo = [IO.DriveInfo]::new($script:drive.Substring(0,1))
     try {
         $knownLabels = @($script:volumeName)
-        if ($script:profileName -eq 'webdav') { $knownLabels += 'NAS-WEBDAV' }
+        if ($script:profileName -eq 'webdav') { $knownLabels += 'NAS' }
         $driveTypeKnown = $driveInfo.DriveType -eq [IO.DriveType]::Fixed -and $driveInfo.VolumeLabel -in $knownLabels
         # Network-mode FUSE drives can report Network with no volume label.
         $networkModeDrive = $driveInfo.DriveType -eq [IO.DriveType]::Network -and

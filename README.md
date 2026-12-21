@@ -47,7 +47,7 @@ Příkazy spouštějte jednotlivě ze složky správce. Místo `& '.\mount manag
 | 5 | `install` | Nainstaluje/aktualizuje WebDAV na N: a zapne jeho automatické spuštění. |
 | 6–8 | `start`, `stop`, `restart` | Ovládají pouze WebDAV na N:. |
 | 9 | `status` | V menu vypíše diagnostiku obou připojení. |
-| 10 | Pouze menu | Nastaví přihlašovací údaje WebDAV. |
+| 10 | `configure` | Nastaví přihlašovací údaje WebDAV. |
 | 11 | Pouze menu | Po potvrzení zastaví oba mounty a odstraní jejich úlohy a vlastní VBS. Konfiguraci, logy a cache zachová. |
 | 0 | Pouze menu | Zavře správce a ponechá připojení v aktuálním stavu. |
 | — | `help` | Vypíše nápovědu. |
@@ -97,13 +97,13 @@ mount nas-webdav: N: --network-mode --no-console --vfs-cache-mode full --vfs-cac
 
 Příkaz SFTP používá `mount nas-sftp-remote:/srv/storage M: --network-mode --no-console --vfs-cache-mode full --file-perms 0777 --dir-perms 0777 --volname NAS-SFTP` a vlastní cestu k logu.
 
-Při každém skutečném spuštění Rclone se nejprve provede tento příkaz:
+Při každém skutečném spuštění WebDAV mountu se nejprve provede tento příkaz:
 
 ```text
-ssh -o BatchMode=yes -o ConnectTimeout=8 ubuntu@ubuntuserver.local "df -B1 --output=size /srv/storage | tail -n 1"
+ssh -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 ubuntu@ubuntuserver.local "timeout 10 df -B1 --output=size /srv/storage | tail -n 1"
 ```
 
-Musí být dostupný program OpenSSH Client, funkční klíč pro účet `ubuntu` a důvěryhodný host key v běžném `known_hosts`. Ověřování host key zůstává zapnuté. VBS čeká nejvýše 15 sekund, ověřuje návratový kód a vyžaduje kladné desetinné celé číslo v rozsahu 64bitového argumentu. Při chybě Rclone nespustí, zapíše stručný záznam UTF‑8 do `rclone-nas.log` a vrátí nenulový kód Plánovači. Pokud SSH selže během instalace, nový VBS a úloha zůstanou nainstalované; starý spouštěč se neobnoví a Plánovač může po obnovení připojení zkusit start znovu. Po neúspěšném startu zkontrolujte tento log, dostupnost SSH/host key a historii úlohy.
+Pro zjištění kapacity je potřeba OpenSSH Client, funkční klíč pro účet `ubuntu` a důvěryhodný host key v běžném `known_hosts`. Ověřování host key zůstává zapnuté. Navázání spojení je omezeno na 8 sekund a dotaz na serveru na 10 sekund. VBS ověří návratový kód a přijme jen kladné celé číslo o nejvýše 18 číslicích. Při chybě zapíše do `rclone-nas.log` záznam `NOTICE` a Rclone spustí bez údaje o kapacitě.
 
 `--vfs-disk-space-total-size` dostává aktuální velikost v bajtech ze souborového systému, na kterém leží `/srv/storage`; nejde o kvótu NAS. Za číselnou hodnotu se připojí `B`, protože Rclone jinak interpretuje holé celé číslo jako KiB. Parametr `--vfs-used-is-size` se nepoužívá: ten by obsazení přepočítal pouze ze souborů dostupných přes WebDAV a rozdělil by údaj o volném místu od celého oddílu. Rclone nyní ponechá kapacitu z WebDAV `quota-used-bytes` / `quota-available-bytes`; aby N: odpovídal Z:, server musí tyto vlastnosti poskytovat pro celý souborový systém `/srv/storage`, nikoli jen kvótu WebDAV adresáře.
 
