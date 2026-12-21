@@ -1,4 +1,4 @@
-# Windows NAS Mount Manager
+# Mount Manager
 
 Správce připojí WebDAV přes HTTPS jako disk `N:` a SFTP jako disk `M:` pomocí dvou samostatných profilů a procesů Rclone. Oba mounty používají `--network-mode`, který zlepšuje kompatibilitu aplikací s virtuálními jednotkami WinFsp/Rclone. Nastavuje pouze klienta Windows. Místní mapování `Z:` (`\\ubuntuserver\storage` přes SMB) zůstává samostatné.
 
@@ -7,7 +7,7 @@ Správce připojí WebDAV přes HTTPS jako disk `N:` a SFTP jako disk `M:` pomoc
 - **Windows PowerShell 5.1** – zobrazuje menu, spravuje připojení a kontroluje jeho stav.
 - **WinGet** – po potvrzení nainstaluje chybějící Rclone a WinFsp.
 - **WebDAV přes HTTPS** – umožňuje číst a zapisovat soubory na NASu přes šifrované spojení.
-- **Rclone** – připojuje profil WebDAV `nas:` na `N:` a profil SFTP `nas-sftp-remote:` na `M:`.
+- **Rclone** – připojuje profil WebDAV `nas-webdav:` na `N:` a profil SFTP `nas-sftp-remote:` na `M:`.
 - **WinFsp** – poskytuje kompatibilní FUSE svazky Windows; některé aplikace používající specifické Win32 cesty nemusí z FUSE mountu spustit.
 - **VFS cache Rclone** – dočasně ukládá čtená a zapisovaná data na místní disk.
 - **Rclone Remote Control (RC)** – umožňuje správci před odpojením zkontrolovat stav zápisů a poté ukončit Rclone.
@@ -19,12 +19,12 @@ Správce připojí WebDAV přes HTTPS jako disk `N:` a SFTP jako disk `M:` pomoc
 - Windows 11 a Windows PowerShell 5.1. Spouštějte v běžné interaktivní relaci stejného účtu jako Průzkumník.
 - Windows Script Host a součást VBScript. Pro automatické doplnění Rclone a WinFsp potřebujete WinGet (App Installer) a internet.
 - Windows OpenSSH Client (`ssh.exe`). WebDAV používá neinteraktivní klíč k `ubuntu@ubuntuserver.local`; SFTP používá aliasy `oracle` a `nas-remote` v `%USERPROFILE%\.ssh\config`. Privátní klíče zůstávají ve Windows.
-- Existující HTTPS adresa WebDAV, uživatelské jméno a heslo. Profil `nas:` lze vytvořit z menu. Naplánovaná úloha musí mít přístup ke konfiguraci Rclone pod stejným účtem bez interaktivního odemykání. Před instalací musí být cílová jednotka `N:` (WebDAV) nebo `M:` (SFTP) volná.
+- Existující HTTPS adresa WebDAV, uživatelské jméno a heslo. Profil `nas-webdav:` lze vytvořit z menu. Naplánovaná úloha musí mít přístup ke konfiguraci Rclone pod stejným účtem bez interaktivního odemykání. Před instalací musí být cílová jednotka `N:` (WebDAV) nebo `M:` (SFTP) volná.
 - Instalace ověří dostupnost místního TCP portu na `127.0.0.1` a vybere první volný port z rozsahu `45859–45868`. Funkční port stávající instalace (včetně původního `55859`) zachová. Port a samostatné náhodné heslo pro místní řízení Rclone uloží do uživatelského VBS. Pokud Windows později port rezervuje, spusťte znovu instalaci příslušného připojení (volba 1 pro SFTP, 5 pro WebDAV).
 
 ## První instalace na novém počítači
 
-Zkopírujte `nas mount.bat` a `nas mount.ps1` do stejné místní složky mimo disky N: a M:. Spusťte `nas mount.bat` jako běžný uživatel. Volba **1** nainstaluje SFTP na M:; volba **5** nainstaluje WebDAV na N:. Potvrďte instalaci chybějících balíčků zadáním `Y`. WinGet může zobrazit licenční podmínky a instalátor může požádat o oprávnění správce. Již dostupné programy správce nepřeinstaluje. Změny PATH načte pro aktuální proces.
+Zkopírujte `mount manager.bat` a `mount manager.ps1` do stejné místní složky mimo disky N: a M:. Spusťte `mount manager.bat` jako běžný uživatel. Volba **1** nainstaluje SFTP na M:; volba **5** nainstaluje WebDAV na N:. Potvrďte instalaci chybějících balíčků zadáním `Y`. WinGet může zobrazit licenční podmínky a instalátor může požádat o oprávnění správce. Již dostupné programy správce nepřeinstaluje. Změny PATH načte pro aktuální proces.
 
 Pokud instalátor požaduje restart nebo jednu instalaci zrušíte, po vyřešení problému zopakujte příslušnou volbu. Úspěšně nainstalované programy zůstanou zachované. Bez WinGet lze ručně nainstalovat [Rclone](https://rclone.org/downloads/) do adresáře v PATH a [WinFsp](https://winfsp.dev/rel/). Potom správce znovu otevřete.
 
@@ -32,13 +32,13 @@ Přímé příkazy `install` a `install-sftp` při chybějících programech sko
 
 ## Použití
 
-Dvojklikem na `nas mount.bat` nebo příkazem `& '.\nas mount.ps1'` bez argumentů otevřete české menu. Zobrazuje samostatný stav SFTP a WebDAV včetně automatického spuštění, procesu Rclone a disku. Po akci se menu vrátí a znovu načte stav. Volba `0` zavře správce. Zastavení, restart a odebrání připojení vyžadují potvrzení.
+Dvojklikem na `mount manager.bat` nebo příkazem `& '.\mount manager.ps1'` bez argumentů otevřete české menu. Zobrazuje samostatný stav SFTP a WebDAV včetně automatického spuštění, procesu Rclone a disku. Po akci se menu vrátí a znovu načte stav. Volba `0` zavře správce. Zastavení, restart a odebrání připojení vyžadují potvrzení.
 
 Volba **10 – Nastavit přihlašovací údaje WebDAV** otevře průvodce Rclone. Při prvním nastavení použijte HTTPS adresu a typ služby WebDAV serveru. Při změně údajů ponechte adresu a typ služby, pokud se nezměnily. U položky `pass` zvolte `y` a nové heslo dvakrát zadejte. Rclone heslo nezobrazuje a uloží je do konfigurace aktuálního účtu. Instalace SFTP WebDAV profil ani jeho přihlašovací údaje nemění.
 
 ### Menu a přímé příkazy
 
-Příkazy spouštějte jednotlivě ze složky správce. Místo `& '.\nas mount.ps1'` lze použít `& '.\nas mount.bat'`. Dávkový soubor spustí Windows PowerShell bez profilu s `-ExecutionPolicy Bypass` pro daný proces a předá argumenty i návratový kód. Systémové nastavení nemění.
+Příkazy spouštějte jednotlivě ze složky správce. Místo `& '.\mount manager.ps1'` lze použít `& '.\mount manager.bat'`. Dávkový soubor spustí Windows PowerShell bez profilu s `-ExecutionPolicy Bypass` pro daný proces a předá argumenty i návratový kód. Bez argumentů otevře menu v novém okně Windows Terminalu o velikosti 110 × 46 znaků u horního okraje obrazovky, aby se vešlo celé i s logem; bez Windows Terminalu zvětší aktuální okno konzole. Systémové nastavení nemění.
 
 | Volba | Příkaz | Výsledek |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ Po aktualizaci správce nebo Rclone spusťte příslušnou instalaci: volbu **1*
 
 ### Bezpečné odpojení
 
-**Před zastavením, restartem a odinstalací zavřete soubory na N: i M: a počkejte na dokončení uploadů.** Fronta VFS nezahrnuje zápisy, které ještě drží otevřené aplikace. Přímé příkazy `stop`, `stop-sftp`, `restart` a `restart-sftp` nečekají na potvrzení.
+**Před zastavením, restartem a odinstalací zavřete soubory na N: i M: a počkejte na dokončení uploadů.** Fronta VFS nezahrnuje zápisy, které ještě drží otevřené aplikace. Přímé příkazy `stop`, `stop-sftp`, `restart` a `restart-sftp` se zeptají na potvrzení; v neinteraktivním skriptu je potvrďte přepínačem `-ConfirmStop`, jinak akce skončí kódem 1 bez odpojení.
 
 Správce zakáže pouze úlohu odpovídajícího mountu, ověří jeho PID přes [místní rozhraní Rclone](https://rclone.org/rc/) (`core/pid`), zkontroluje příslušnou VFS frontu a požádá o ukončení přes `core/quit`. Poté ověří zánik procesu a uvolnění N: nebo M:. Samotné zastavení WScriptu nestačí. Při neúspěchu se obnoví původní stav úlohy a restart nepokračuje. Procesy se násilně neukončují.
 
@@ -77,22 +77,22 @@ Přímé příkazy `uninstall -ConfirmUninstall` a `uninstall-sftp -ConfirmUnins
 
 | Soubor | Účel |
 | --- | --- |
-| `nas mount.bat` a `nas mount.ps1` | Spouštěč a správce připojení |
+| `mount manager.bat` a `mount manager.ps1` | Spouštěč a správce připojení |
 | `$env:USERPROFILE\rclone-mount.vbs` | Generovaný spouštěč s absolutní cestou k EXE a údaji pro místní řízení. **Nesdílejte jeho obsah.** |
 | `$env:USERPROFILE\rclone-nas.log` | Provozní log Rclone v UTF-8 |
 | `$env:USERPROFILE\rclone-sftp-mount.vbs` | Vlastní generovaný spouštěč SFTP s odděleným RC přístupem |
 | `$env:USERPROFILE\rclone-sftp.log` | Oddělený provozní log SFTP v UTF-8 |
 | `$env:APPDATA\rclone\rclone.conf` | Výchozí konfigurace Rclone včetně profilu WebDAV |
-| `$env:LOCALAPPDATA\rclone` | Výchozí umístění cache, zejména `vfs\nas` a `vfsMeta\nas` |
+| `$env:LOCALAPPDATA\rclone` | Výchozí umístění cache, zejména `vfs\nas-webdav` a `vfsMeta\nas-webdav` |
 
 ### Spuštění bez terminálového okna
 
-Každá úloha spouští pouze `wscript.exe` s cestou k vlastnímu VBS v uvozovkách. VBS nastaví místní řízení procesu, pro WebDAV navíc skrytě a neinteraktivně zjistí kapacitu přes `ssh.exe`, ověří odpověď a sestaví příkaz Rclone. Oba generované příkazy obsahují právě jedno `--network-mode`. Rclone spustí přes `shell.Run(Chr(34) & exe & Chr(34) & " " & args, 0, True)`. Hodnota `0` skryje okno, `True` počká na dokončení. `WScript.Quit` předá návratový kód Plánovači.
+Každá úloha spouští pouze `wscript.exe` s cestou k vlastnímu VBS v uvozovkách. VBS nastaví místní řízení procesu, log nad 10 MB přesune do `.old`, a pokud `rclone.exe` z VBS po aktualizaci Rclone chybí, použije `rclone.exe` z PATH. Pro WebDAV navíc skrytě (přes `cmd.exe` se skrytým oknem) a neinteraktivně zjistí kapacitu přes `ssh.exe`. Když SSH není dostupné (například mimo LAN), zapíše do logu `NOTICE` a připojí WebDAV přes HTTPS bez `--vfs-disk-space-total-size`. Oba generované příkazy obsahují právě jedno `--network-mode`. Rclone spustí přes `shell.Run(Chr(34) & exe & Chr(34) & " " & args, 0, True)`. Hodnota `0` skryje okno, `True` počká na dokončení. `WScript.Quit` předá návratový kód Plánovači.
 
 Příklad argumentů po rozbalení cest pro účet `radek`. Správce dosadí skutečný profil uživatele a ve VBS zdvojí vnitřní uvozovky.
 
 ```text
-mount nas: N: --network-mode --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS --file-perms 0777 --dir-perms 0777 --log-file "C:\Users\radek\rclone-nas.log" --log-level INFO --vfs-disk-space-total-size <bajty_z_ssh>B
+mount nas-webdav: N: --network-mode --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS-WEBDAV --file-perms 0777 --dir-perms 0777 --log-file "C:\Users\radek\rclone-nas.log" --log-level INFO --vfs-disk-space-total-size <bajty_z_ssh>B
 ```
 
 Příkaz SFTP používá `mount nas-sftp-remote:/srv/storage M: --network-mode --no-console --vfs-cache-mode full --file-perms 0777 --dir-perms 0777 --volname NAS-SFTP` a vlastní cestu k logu.
@@ -110,10 +110,10 @@ Musí být dostupný program OpenSSH Client, funkční klíč pro účet `ubuntu
 | [Parametry Rclone](https://rclone.org/commands/rclone_mount/) | Význam |
 | --- | --- |
 | `--network-mode` | Kompatibilita některých aplikací se síťovými/virtuálními jednotkami WinFsp; používá jej WebDAV i SFTP |
-| `mount nas: N: --network-mode --no-console` | Připojení WebDAV profilu na N: s požadavkem na běh bez konzole |
+| `mount nas-webdav: N: --network-mode --no-console` | Připojení WebDAV profilu na N: s požadavkem na běh bez konzole |
 | `--vfs-cache-mode full` | Místní cache pro čtení i zápis |
 | `--vfs-cache-max-size 5G --vfs-cache-max-age 24h` | Cílová velikost cache a stáří nepoužívaných položek. Velikost může být dočasně překročena. |
-| `--volname NAS` | Název WebDAV svazku v Průzkumníku |
+| `--volname NAS-WEBDAV` | Název WebDAV svazku v Průzkumníku |
 | `--file-perms 0777 --dir-perms 0777` | Režim souborů a složek na připojeném disku. Oprávnění na serveru WebDAV se nemění. |
 | `--log-file … --log-level INFO` | Zápis do uživatelského logu na úrovni INFO |
 | `--vfs-disk-space-total-size <bajty>B` | Celková kapacita oddílu z SSH `df`; `B` vynutí bajty a obsazené i volné místo zůstává z hodnot WebDAV |
@@ -164,7 +164,7 @@ Get-CimInstance Win32_LogicalDisk |
 
 Zastaralou hodnotu `Statfs` lze odstranit pouze bezpečným restartem procesu
 Rclone; zastavení WScriptu samo o sobě nestačí. Použijte proto volbu
-**8 – Restartovat WebDAV** nebo příkaz `& '.\nas mount.ps1' restart` po zavření souborů na N: a
+**8 – Restartovat WebDAV** nebo příkaz `& '.\mount manager.ps1' restart` po zavření souborů na N: a
 dokončení uploadů. Kapacitu porovnávejte znovu až po obnovení Rclone a dotazu
 WebDAV, nikoli podle výsledku ze momentu před restartem.
 
@@ -175,7 +175,7 @@ WebDAV, nikoli podle výsledku ze momentu před restartem.
 | `mountpoint path already exists: N:` | N: už může používat jiná jednotka. Ověřte vlastníka připojení. Správce cizí mapování nepřevezme. |
 | Nerozpoznaná úloha nebo VBS | Prověřte původ souboru a akci úlohy. Správce cizí konfiguraci odmítne přepsat. |
 | `80070002` při spuštění VBS | Ověřte cestu k EXE a spusťte instalaci odpovídajícího připojení (SFTP volba 1, WebDAV volba 5). Do argumentů úlohy patří jen uvozená cesta k VBS. |
-| Připojení selže před spuštěním Rclone | V logu vyhledejte `SSH capacity query`. Ověřte `ssh.exe`, DNS a síť, klíč i host key v `known_hosts` pod stejným účtem Windows; interaktivní autentizace se nepoužívá. |
+| Jednotka N: hlásí nesprávnou kapacitu | V logu vyhledejte `SSH capacity query failed`. Připojení proběhlo bez údaje o kapacitě; ověřte `ssh.exe`, DNS a síť, klíč i host key v `known_hosts` pod stejným účtem Windows. Interaktivní autentizace se nepoužívá. |
 | `0xC000013A` | Proces byl přerušen. Zkontrolujte historii úlohy a log ve stejném čase. Kód sám neurčuje příčinu. |
 | `ERROR_UNRECOGNIZED_VOLUME` (1005) při spuštění EXE z N: nebo M: | Některé aplikace narazí na WinFsp-FUSE při zjišťování úplné cesty souboru. Spusťte aplikaci a potřebné vstupní soubory z místního disku C:. |
 | `poll-interval is not supported` | Daný WebDAV nepodporuje tento způsob sledování změn. Ověřte dostupnost N: samostatně. |
@@ -184,7 +184,7 @@ WebDAV, nikoli podle výsledku ze momentu před restartem.
 
 ### Rozsah ověření
 
-Ve Windows PowerShellu 5.1 byla ověřena syntaxe, menu, neplatná volba, ukončení volbou 0, generování obou VBS, konfigurace SFTP a SSH přístup k `/srv/storage`. SFTP i WebDAV byly nainstalovány, současně připojeny a bezpečně restartovány. Ověřený štítek jednotek je `NAS-SFTP` pro M: a `NAS` pro N:. Jednotka Z: ani serverová konfigurace nebyly změněny.
+Ve Windows PowerShellu 5.1 byla ověřena syntaxe, menu, neplatná volba, ukončení volbou 0, generování obou VBS, konfigurace SFTP a SSH přístup k `/srv/storage`. SFTP i WebDAV byly nainstalovány, současně připojeny a bezpečně restartovány. Ověřený štítek jednotek je `NAS-SFTP` pro M: a dříve `NAS` pro N:; nové WebDAV mounty používají `NAS-WEBDAV`. Jednotka Z: ani serverová konfigurace nebyly změněny.
 
 ## Spouštění aplikací z mountu Rclone
 

@@ -1,27 +1,27 @@
-# AGENTS.md - Windows NAS Mount Manager
+# AGENTS.md - Mount Manager
 
 ## Projekt
 
-- Implementace a opravy jsou výhradně v `nas mount.ps1`; referenční dokumentace je v `README.md`.
+- Implementace a opravy jsou výhradně v `mount manager.ps1`; referenční dokumentace je v `README.md`.
 - Cíl: správa Rclone mountu WebDAV jako jednotky `N:` v Windows 11 bez viditelného terminálu.
 - Neměnit serverovou konfiguraci. Jednotku `Z:` (`\\ubuntuserver\storage`) a data NASu zachovat.
 
 ## Pevná konfigurace
 
-- Remote `nas:` (WebDAV HTTPS), svazek `NAS`, jednotka `N:`.
+- Remote `nas-webdav:` (WebDAV HTTPS), svazek `NAS-WEBDAV`, jednotka `N:`.
 - VBS: `$env:USERPROFILE\rclone-mount.vbs`.
 - Log: `$env:USERPROFILE\rclone-nas.log`, UTF-8, úroveň INFO.
 - Úloha: `Rclone NAS` v kořenové složce Plánovače, interaktivní relace aktuálního uživatele, bez zvýšení oprávnění.
 - Spouštěč úlohy pouze: `wscript.exe "<cesta k rclone-mount.vbs>"`.
 - Rclone spouštět přes VBS: `shell.Run(Chr(34) & exe & Chr(34) & " " & args, 0, True)`.
-- WebDAV mount parametry zahrnují `--network-mode`: `mount nas: N: --network-mode --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS --file-perms 0777 --dir-perms 0777 --log-file "<log>" --log-level INFO`.
-- Samostatný SFTP mount používá `mount nas-sftp-remote:/srv/storage M: --network-mode --no-console --vfs-cache-mode full --file-perms 0777 --dir-perms 0777 --volname NAS-SFTP`; jeho log a cache jsou oddělené. `disable_hashcheck = true` zůstává v profilu Rclone.
+- WebDAV mount parametry zahrnují `--network-mode`: `mount nas-webdav: N: --network-mode --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS-WEBDAV --file-perms 0777 --dir-perms 0777 --log-file "<log>" --log-level INFO`.
+- Samostatný SFTP mount používá `mount nas-sftp-remote:/srv/storage M: --network-mode --no-console --vfs-cache-mode full --file-perms 0777 --dir-perms 0777 --volname NAS-SFTP --log-file "<sftp log>" --log-level INFO`; jeho log a cache jsou oddělené. `disable_hashcheck = true` zůstává v profilu Rclone.
 - `--network-mode` musí být přítomen právě jednou v každém nově generovaném mount příkazu, včetně VBS pro ruční, restartované i automatické spuštění.
 
 ## Instalace
 
 - Před implementací přečíst `README.md`.
-- Ověřit Rclone, WinFsp, Windows Script Host, profil `nas:` a WebDAV přístup.
+- Ověřit Rclone, WinFsp, Windows Script Host, profil `nas-webdav:` a WebDAV přístup.
 - Chybějící Rclone a WinFsp instalovat přes WinGet pouze po potvrzení.
 - Cestu k Rclone získat dynamicky přes `Get-Command rclone.exe`; nepředpokládat konkrétní verzi ani cestu.
 - Existující úlohu a VBS rozpoznat bezpečně. Cizí nebo nejednoznačnou konfiguraci nepřepisovat.
@@ -43,7 +43,7 @@
 
 - `start`: neduplikovat běžící správný mount. Cizí obsazení N: odmítnout.
 - `stop/restart/uninstall`: upozornit na zápisy a uploady; potvrdit rizikovou akci.
-- Identifikovat Rclone podle PID a příkazové řádky `nas:` + `N:`, nikdy po názvu procesu.
+- Identifikovat Rclone podle PID a příkazové řádky `nas-webdav:` + `N:`, nikdy po názvu procesu.
 - Používat Rclone RC pro frontu VFS a `core/quit`; zastavení WScriptu není důkazem ukončení procesu.
 - Po stopu ponechat úlohu zakázanou. Při neúspěchu obnovit původní stav úlohy.
 - Restart pokračovat pouze po ověřeném ukončení a uvolnění N:. Násilné ukončení jen po výslovném souhlasu.
@@ -52,7 +52,7 @@
 
 - Neúspěšné zastavení má zastavit destruktivní kroky.
 - Odstranit pouze úlohu `Rclone NAS` a vlastní VBS.
-- Zachovat Rclone, WinFsp, remote, log, cache, data NASu, Z: a `nas mount.ps1`.
+- Zachovat Rclone, WinFsp, remote, log, cache, data NASu, Z: a `mount manager.ps1`.
 - Opakovaná odinstalace musí být idempotentní.
 
 ## Stav a diagnóza

@@ -3,26 +3,19 @@ param(
     [Parameter(Position = 0)]
     [ValidateSet('install', 'uninstall', 'start', 'stop', 'status', 'restart', 'help', 'install-sftp', 'uninstall-sftp', 'start-sftp', 'stop-sftp', 'restart-sftp', 'status-sftp', 'configure')]
     [string]$Action,
-    [switch]$ConfirmUninstall
+    [switch]$ConfirmUninstall,
+    [switch]$ConfirmStop
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$profileName = 'webdav'
-$taskName = 'Rclone NAS'
 $taskPath = '\'
-$vbsPath = Join-Path $env:USERPROFILE 'rclone-mount.vbs'
-$logPath = Join-Path $env:USERPROFILE 'rclone-nas.log'
 $wscriptPath = Join-Path ([Environment]::SystemDirectory) 'wscript.exe'
-$mountArgs = 'mount nas: N: --network-mode --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS --file-perms 0777 --dir-perms 0777 --log-file "{0}" --log-level INFO' -f $logPath
-$acceptedMountArgs = @($mountArgs)
-if ($logPath -notmatch '\s') {
-    $acceptedMountArgs += $mountArgs.Replace('"' + $logPath + '"', $logPath)
-}
 $rcPorts = 45859..45868
 $restartCount = 255
 $timeoutSeconds = 45
 $capacityTimeoutSeconds = 15
+$logRotateBytes = 10MB
 
 function Set-MountProfile {
     param([ValidateSet('webdav','sftp')][string]$Name)
@@ -36,15 +29,17 @@ function Set-MountProfile {
         $script:volumeName = 'NAS-SFTP'
         $script:mountArgs = 'mount nas-sftp-remote:/srv/storage M: --network-mode --no-console --vfs-cache-mode full --file-perms 0777 --dir-perms 0777 --volname NAS-SFTP --log-file "{0}" --log-level INFO' -f $script:logPath
         $script:capacityEnabled = $false
+        $script:installChoice = '1'
     } else {
         $script:taskName = 'Rclone NAS'
         $script:vbsPath = Join-Path $env:USERPROFILE 'rclone-mount.vbs'
         $script:logPath = Join-Path $env:USERPROFILE 'rclone-nas.log'
-        $script:remoteName = 'nas'
+        $script:remoteName = 'nas-webdav'
         $script:drive = 'N:'
-        $script:volumeName = 'NAS'
-        $script:mountArgs = 'mount nas: N: --network-mode --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS --file-perms 0777 --dir-perms 0777 --log-file "{0}" --log-level INFO' -f $script:logPath
+        $script:volumeName = 'NAS-WEBDAV'
+        $script:mountArgs = 'mount nas-webdav: N: --network-mode --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS-WEBDAV --file-perms 0777 --dir-perms 0777 --log-file "{0}" --log-level INFO' -f $script:logPath
         $script:capacityEnabled = $true
+        $script:installChoice = '5'
     }
     $script:acceptedMountArgs = @($script:mountArgs)
     if ($script:logPath -notmatch '\s') { $script:acceptedMountArgs += $script:mountArgs.Replace('"' + $script:logPath + '"', $script:logPath) }
@@ -52,9 +47,15 @@ function Set-MountProfile {
     $script:acceptedMountArgs += $legacyArgs
     if ($script:logPath -notmatch '\s') { $script:acceptedMountArgs += $legacyArgs.Replace('"' + $script:logPath + '"', $script:logPath) }
     if ($Name -eq 'webdav') {
-        $legacyLabelArgs = $legacyArgs.Replace('--volname NAS ', '--volname NAS-WEBDAV ')
-        $script:acceptedMountArgs += $legacyLabelArgs
-        if ($script:logPath -notmatch '\s') { $script:acceptedMountArgs += $legacyLabelArgs.Replace('"' + $script:logPath + '"', $script:logPath) }
+        $priorLabelArgs = $script:mountArgs.Replace('--volname NAS-WEBDAV ', '--volname NAS ')
+        $script:acceptedMountArgs += $priorLabelArgs
+        $script:acceptedMountArgs += $priorLabelArgs.Replace(' --network-mode', '')
+        if ($script:logPath -notmatch '\s') {
+            $script:acceptedMountArgs += $priorLabelArgs.Replace('"' + $script:logPath + '"', $script:logPath)
+            $script:acceptedMountArgs += $priorLabelArgs.Replace(' --network-mode', '').Replace('"' + $script:logPath + '"', $script:logPath)
+        }
+        # Recognize launchers created before the remote was renamed from nas: to nas-webdav:.
+        $script:acceptedMountArgs += @($script:acceptedMountArgs | ForEach-Object { $_.Replace('mount nas-webdav: ', 'mount nas: ') })
     }
 }
 Set-MountProfile 'webdav'
@@ -62,27 +63,32 @@ Set-MountProfile 'webdav'
 function Show-Help {
     @"
 Správa nezávislých připojení WebDAV (N:) a SFTP (M:) v aktuální relaci Windows.
-& '.\nas mount.ps1'
-& '.\nas mount.ps1' install
-& '.\nas mount.ps1' install-sftp
-& '.\nas mount.ps1' uninstall -ConfirmUninstall
-& '.\nas mount.ps1' start
-& '.\nas mount.ps1' start-sftp
-& '.\nas mount.ps1' stop
-& '.\nas mount.ps1' stop-sftp
-& '.\nas mount.ps1' status
-& '.\nas mount.ps1' status-sftp
-& '.\nas mount.ps1' restart
-& '.\nas mount.ps1' restart-sftp
-& '.\nas mount.ps1' help
+& '.\mount manager.ps1'
+& '.\mount manager.ps1' install
+& '.\mount manager.ps1' install-sftp
+& '.\mount manager.ps1' uninstall -ConfirmUninstall
+& '.\mount manager.ps1' uninstall-sftp -ConfirmUninstall
+& '.\mount manager.ps1' start
+& '.\mount manager.ps1' start-sftp
+& '.\mount manager.ps1' stop [-ConfirmStop]
+& '.\mount manager.ps1' stop-sftp [-ConfirmStop]
+& '.\mount manager.ps1' status
+& '.\mount manager.ps1' status-sftp
+& '.\mount manager.ps1' restart [-ConfirmStop]
+& '.\mount manager.ps1' restart-sftp [-ConfirmStop]
+& '.\mount manager.ps1' configure
+& '.\mount manager.ps1' help
 
-Volba 10 v menu nastaví nebo změní přihlášení k WebDAV. SFTP použije aliasy SSH
-oracle a nas-remote z %USERPROFILE%\.ssh\config; tento soubor automaticky nemění.
+Stop a restart se bez -ConfirmStop zeptají na potvrzení.
+Příkaz configure (volba 10 v menu) nastaví nebo změní přihlášení k WebDAV. SFTP
+použije aliasy SSH oracle a nas-remote z %USERPROFILE%\.ssh\config; tento soubor
+automaticky nemění.
 "@
 }
 
 function Get-NasTask {
-    Get-ScheduledTask | Where-Object { $_.TaskPath -eq $taskPath -and $_.TaskName -eq $taskName }
+    # The root folder always exists, so listing it only fails on a real access problem.
+    Get-ScheduledTask -TaskPath $taskPath -ErrorAction Stop | Where-Object { $_.TaskName -eq $taskName }
 }
 
 function ConvertTo-VbsString {
@@ -114,6 +120,99 @@ function Get-InstallPort {
 }
 
 function New-LauncherText {
+    param([string]$Exe, [string]$Secret, [string]$Arguments = $mountArgs, [int]$Port)
+    $lines = @('Set shell = CreateObject("WScript.Shell")')
+    if ($Secret) {
+        $lines += @(
+            'Set env = shell.Environment("PROCESS")'
+            'env("RCLONE_RC") = "true"'
+            ('env("RCLONE_RC_ADDR") = "127.0.0.1:{0}"' -f $Port)
+            'env("RCLONE_RC_USER") = "nas-local"'
+            ('env("RCLONE_RC_PASS") = "{0}"' -f $Secret)
+            'env("RCLONE_RC_NO_AUTH") = "false"'
+            'env("RCLONE_RC_HTPASSWD") = ""'
+            'env("RCLONE_RC_SERVE") = "false"'
+        )
+    }
+    $lines += @(
+        ('exe = ' + (ConvertTo-VbsString $Exe))
+        ('args = ' + (ConvertTo-VbsString $Arguments))
+        ('logPath = ' + (ConvertTo-VbsString $logPath))
+        'Set fso = CreateObject("Scripting.FileSystemObject")'
+        'RotateLog'
+        # A WinGet upgrade removes the versioned folder; fall back to the current PATH entry.
+        'If Not fso.FileExists(exe) Then'
+        '  whereText = ""'
+        '  whereCode = RunCapture("where.exe rclone.exe", whereText)'
+        '  exe = ""'
+        '  If whereCode = 0 And Len(whereText) > 0 Then exe = Trim(Split(Replace(whereText, vbCr, ""), vbLf)(0))'
+        '  If exe = "" Then'
+        '    WriteLog "ERROR :", "rclone.exe was not found; run the NAS manager install again"'
+        '    WScript.Quit 2'
+        '  End If'
+        '  If Not fso.FileExists(exe) Then'
+        '    WriteLog "ERROR :", "rclone.exe was not found; run the NAS manager install again"'
+        '    WScript.Quit 2'
+        '  End If'
+        '  WriteLog "NOTICE:", "rclone.exe from the launcher is missing; using the copy found in PATH"'
+        'End If'
+    )
+    if ($capacityEnabled) {
+        # Capacity is optional: outside the LAN the mount must still start over HTTPS.
+        $lines += @(
+            'capacityText = ""'
+            'sshCode = RunCapture("ssh.exe -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 ubuntu@ubuntuserver.local " & Chr(34) & "timeout 10 df -B1 --output=size /srv/storage | tail -n 1" & Chr(34), capacityText)'
+            'capacityText = Trim(Replace(Replace(capacityText, vbCr, ""), vbLf, ""))'
+            'Set numberPattern = New RegExp'
+            'numberPattern.Pattern = "^[1-9][0-9]{0,17}$"'
+            'If sshCode = 0 And numberPattern.Test(capacityText) Then'
+            '  args = args & " --vfs-disk-space-total-size " & capacityText & "B"'
+            'Else'
+            '  WriteLog "NOTICE:", "SSH capacity query failed (exit code " & CStr(sshCode) & "); mounting without disk size"'
+            'End If'
+        )
+    }
+    $lines += @(
+        'exitCode = shell.Run(Chr(34) & exe & Chr(34) & " " & args, 0, True)'
+        'WScript.Quit exitCode'
+        'Function RunCapture(command, ByRef outputText)'
+        '  On Error Resume Next'
+        '  outputText = ""'
+        '  tempBase = fso.BuildPath(fso.GetSpecialFolder(2), fso.GetTempName)'
+        '  outPath = tempBase & ".out"'
+        '  errPath = tempBase & ".err"'
+        '  RunCapture = shell.Run("%ComSpec% /d /s /c " & Chr(34) & command & " > " & Chr(34) & outPath & Chr(34) & " 2> " & Chr(34) & errPath & Chr(34) & Chr(34), 0, True)'
+        '  If Err.Number <> 0 Then RunCapture = -1'
+        '  Err.Clear'
+        '  If fso.FileExists(outPath) Then'
+        '    If fso.GetFile(outPath).Size > 0 Then'
+        '      Set outFile = fso.OpenTextFile(outPath, 1)'
+        '      outputText = outFile.ReadAll'
+        '      outFile.Close'
+        '    End If'
+        '    fso.DeleteFile outPath, True'
+        '  End If'
+        '  If fso.FileExists(errPath) Then fso.DeleteFile errPath, True'
+        'End Function'
+        'Sub WriteLog(level, message)'
+        '  On Error Resume Next'
+        '  Set logFile = fso.OpenTextFile(logPath, 8, True, 0)'
+        '  logFile.WriteLine Year(Now) & "/" & Right("0" & Month(Now), 2) & "/" & Right("0" & Day(Now), 2) & " " & Right("0" & Hour(Now), 2) & ":" & Right("0" & Minute(Now), 2) & ":" & Right("0" & Second(Now), 2) & " " & level & " " & message'
+        '  logFile.Close'
+        'End Sub'
+        'Sub RotateLog()'
+        '  On Error Resume Next'
+        '  If Not fso.FileExists(logPath) Then Exit Sub'
+        ('  If fso.GetFile(logPath).Size <= {0} Then Exit Sub' -f $logRotateBytes)
+        '  If fso.FileExists(logPath & ".old") Then fso.DeleteFile logPath & ".old", True'
+        '  fso.MoveFile logPath, logPath & ".old"'
+        'End Sub'
+    )
+    ($lines -join "`r`n") + "`r`n"
+}
+
+function New-LegacyLauncherText {
+    # Frozen generator of earlier launcher versions, used only to recognize them safely.
     param([string]$Exe, [string]$Secret, [string]$Arguments = $mountArgs, [int]$Port, [switch]$Legacy, [switch]$PriorDynamic, [switch]$PreNewlineFix, [switch]$PreByteSuffix, [switch]$WithUsedSize)
     $lines = @('Set shell = CreateObject("WScript.Shell")')
     if ($Secret) {
@@ -299,12 +398,13 @@ function Get-Launcher {
     $expected = foreach ($variant in $acceptedMountArgs) {
         foreach ($candidate in @(
             (New-LauncherText -Exe $exe -Secret $secret -Port $port -Arguments $variant)
-            (New-LauncherText -Exe $exe -Secret $secret -Port $port -Arguments $variant -WithUsedSize)
-            (New-LauncherText -Exe $exe -Secret $secret -Port $port -Arguments $variant -PreByteSuffix)
-            (New-LauncherText -Exe $exe -Secret $secret -Port $port -Arguments $variant -PreNewlineFix)
-            (New-LauncherText -Exe $exe -Secret $secret -Port $port -Arguments $variant -PreNewlineFix -PreByteSuffix)
-            (New-LauncherText -Exe $exe -Secret $secret -Port $port -Arguments $variant -PriorDynamic)
-            (New-LauncherText -Exe $exe -Secret $secret -Port $port -Arguments $variant -Legacy)
+            (New-LegacyLauncherText -Exe $exe -Secret $secret -Port $port -Arguments $variant)
+            (New-LegacyLauncherText -Exe $exe -Secret $secret -Port $port -Arguments $variant -WithUsedSize)
+            (New-LegacyLauncherText -Exe $exe -Secret $secret -Port $port -Arguments $variant -PreByteSuffix)
+            (New-LegacyLauncherText -Exe $exe -Secret $secret -Port $port -Arguments $variant -PreNewlineFix)
+            (New-LegacyLauncherText -Exe $exe -Secret $secret -Port $port -Arguments $variant -PreNewlineFix -PreByteSuffix)
+            (New-LegacyLauncherText -Exe $exe -Secret $secret -Port $port -Arguments $variant -PriorDynamic)
+            (New-LegacyLauncherText -Exe $exe -Secret $secret -Port $port -Arguments $variant -Legacy)
         )) {
             ($candidate -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join "`r`n"
         }
@@ -331,13 +431,14 @@ function Assert-TaskOwnership {
     if (-not $Task) { return }
     $actions = @($Task.Actions)
     $triggers = @($Task.Triggers)
-    if (-not $Launcher -or $actions.Count -ne 1 -or $triggers.Count -ne 1 -or
+    # A missing VBS is allowed: the action itself must still point to this manager's VBS path.
+    if ($actions.Count -ne 1 -or $triggers.Count -ne 1 -or
         $actions[0].Execute -notin @('wscript.exe', $wscriptPath) -or
         $actions[0].Arguments -notin @($vbsPath, ('"{0}"' -f $vbsPath)) -or
         $triggers[0].CimClass.CimClassName -ne 'MSFT_TaskLogonTrigger' -or
         -not (Test-CurrentUser $triggers[0].UserId) -or
         -not (Test-CurrentUser $Task.Principal.UserId) -or $Task.Principal.LogonType -ne 'Interactive') {
-        throw 'Úlohu Rclone NAS nelze bezpečně rozpoznat. Úloha zůstala beze změny.'
+        throw "Úlohu $taskName nelze bezpečně rozpoznat. Úloha zůstala beze změny."
     }
 }
 
@@ -457,9 +558,10 @@ function Invoke-NasRc {
 
 function Assert-RcProcess {
     param($Process, $Launcher)
-    if (-not $Launcher.Secret) { throw 'Běží původní připojení bez lokálního řízení. Zvolte 1 - Instalovat / aktualizovat (příkaz install). Po dokončení zápisů a uploadů se odhlaste z Windows a znovu přihlaste.' }
+    if (-not $Launcher.Secret) { throw "Běží původní připojení bez lokálního řízení. Zvolte $installChoice - Instalovat / aktualizovat. Po dokončení zápisů a uploadů se odhlaste z Windows a znovu přihlaste." }
     # Some Windows providers omit State. Match the bound endpoint and verify core/pid below.
-    $listener = @(Get-NetTCPConnection -LocalPort $Launcher.Port -ErrorAction Stop |
+    # No listener is reported as an error, which the count check below turns into a clear message.
+    $listener = @(Get-NetTCPConnection -LocalPort $Launcher.Port -ErrorAction SilentlyContinue |
         Where-Object { $_.RemotePort -eq 0 -and $_.LocalAddress -in @('127.0.0.1', '0.0.0.0') })
     if ($listener.Count -ne 1 -or $listener[0].LocalAddress -ne '127.0.0.1' -or
         $listener[0].OwningProcess -ne $Process.ProcessId) {
@@ -471,7 +573,7 @@ function Assert-RcProcess {
 
 function Start-Nas {
     param($Task, $Launcher)
-    if (-not $Task -or -not $Launcher) { throw 'Nejprve spusťte install.' }
+    if (-not $Task -or -not $Launcher) { throw "Nejprve nainstalujte připojení volbou $installChoice." }
     $process = Get-OwnedMount $Launcher
     if (Test-DriveOccupied) {
         if ($process -and (Test-NasDrive)) {
@@ -486,7 +588,7 @@ function Start-Nas {
     }
     if (-not $process -and $Task.State -notin @('Running', 'Queued') -and
         $Launcher.Secret -and -not (Test-RcPort $Launcher.Port)) {
-        throw "Port 127.0.0.1:$($Launcher.Port) je obsazený nebo rezervovaný. Spusťte volbu 1 pro výběr jiného portu."
+        throw "Port 127.0.0.1:$($Launcher.Port) je obsazený nebo rezervovaný. Spusťte volbu $installChoice pro výběr jiného portu."
     }
     if ($Task.State -eq 'Disabled') {
         Enable-ScheduledTask -TaskName $taskName -TaskPath $taskPath | Out-Null
@@ -507,13 +609,10 @@ function Start-Nas {
         }
         Start-Sleep -Milliseconds 500
     } while ($timer.Elapsed.TotalSeconds -lt $timeoutSeconds)
-    try {
-        $launcherResult = (Get-ScheduledTaskInfo -TaskName $taskName -TaskPath $taskPath).LastTaskResult
-        if ($launcherResult -in @(20, 21, 22, 23)) {
-            throw "SSH capacity query failed before Rclone launch (VBS exit code $launcherResult)."
-        }
-    } catch {
-        if ($_.Exception.Message -like 'SSH capacity query failed before Rclone launch*') { throw }
+    $launcherResult = $null
+    try { $launcherResult = (Get-ScheduledTaskInfo -TaskName $taskName -TaskPath $taskPath).LastTaskResult } catch { }
+    if ($launcherResult -in @(20, 21, 22, 23)) {
+        throw "Starší VBS ukončil spuštění kvůli selhání dotazu SSH na kapacitu (kód $launcherResult). Aktualizujte jej volbou $installChoice."
     }
     throw "Připojení na $drive se v časovém limitu nepotvrdilo. Spusťte status a zkontrolujte log."
 }
@@ -547,7 +646,7 @@ function Stop-Nas {
                 $expectedFs = $remoteName + $(if ($profileName -eq 'sftp') { ':/srv/storage' } else { ':' })
                 if ($stats.fs -ne $expectedFs -or $null -eq $cache.erroredFiles -or
                     $null -eq $cache.uploadsInProgress -or $null -eq $cache.uploadsQueued) {
-                    throw 'Stav cache pro nas: nelze ověřit.'
+                    throw "Stav cache pro ${remoteName}: nelze ověřit."
                 }
                 $idle = $cache.erroredFiles -eq 0 -and $cache.uploadsInProgress -eq 0 -and $cache.uploadsQueued -eq 0
                 if (-not $idle) { Start-Sleep -Seconds 1 }
@@ -608,7 +707,7 @@ function Invoke-RcloneCheck {
         if (-not $process.WaitForExit(20000)) {
             # Only terminate this read-only check, never the mounted process.
             if (-not $process.HasExited) { $process.Kill() }
-            throw 'Kontrola WebDAV překročila časový limit. Zkontrolujte dostupnost serveru.'
+            throw 'Kontrola Rclone překročila časový limit. Zkontrolujte dostupnost serveru.'
         }
         $null = $output.GetAwaiter().GetResult()
         [pscustomobject]@{
@@ -650,7 +749,7 @@ function Get-NasRemoteAccess {
             $profileLines['shell_type'] -cne 'unix' -or $profileLines['disable_hashcheck'] -ine 'true' -or
             $profileLines['ssh'] -cne 'ssh nas-remote'
         if ($profileMismatch) {
-            throw 'Profil SFTP má odlišné nebo chybějící hodnoty host, user, port, shell_type či disable_hashcheck. Nebyl změněn.'
+            throw 'Profil SFTP má odlišné nebo chybějící hodnoty host, user, port, shell_type, ssh či disable_hashcheck. Nebyl změněn.'
         }
         $ssh = Get-Command ssh.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if (-not $ssh) { throw 'Windows OpenSSH Client (ssh.exe) nebyl nalezen.' }
@@ -665,15 +764,15 @@ function Get-NasRemoteAccess {
         } finally { $probe.Dispose() }
         return 'Ready'
     }
-    $config = Invoke-RcloneCheck $Exe 'config redacted nas' -CaptureOutput
+    $config = Invoke-RcloneCheck $Exe 'config redacted nas-webdav' -CaptureOutput
     $url = [regex]::Match($config.Output, '(?m)^url[ \t]*=[ \t]*(\S+)[ \t]*\r?$').Groups[1].Value
-    if ($env:RCLONE_CONFIG_NAS_URL) { $url = $env:RCLONE_CONFIG_NAS_URL }
+    if ($env:RCLONE_CONFIG_NAS_WEBDAV_URL) { $url = $env:RCLONE_CONFIG_NAS_WEBDAV_URL }
     elseif ($env:RCLONE_WEBDAV_URL) { $url = $env:RCLONE_WEBDAV_URL }
     $uri = $null
     if ($config.ExitCode -ne 0 -or -not [uri]::TryCreate($url, [UriKind]::Absolute, [ref]$uri) -or $uri.Scheme -ne 'https') {
-        throw 'Profil nas: musí mít platnou HTTPS adresu WebDAV. Opravte ji volbou 7.'
+        throw 'Profil nas-webdav: musí mít platnou HTTPS adresu WebDAV. Opravte ji volbou 10.'
     }
-    $result = Invoke-RcloneCheck $Exe 'lsf nas: --max-depth 1 --contimeout 5s --timeout 10s --retries 1 --low-level-retries 1 --stats 0'
+    $result = Invoke-RcloneCheck $Exe 'lsf nas-webdav: --max-depth 1 --contimeout 5s --timeout 10s --retries 1 --low-level-retries 1 --stats 0'
     if ($result.ExitCode -eq 0) { return 'Ready' }
     if ($result.ErrorText -match '\b(?:401\s+Unauthorized|403\s+Forbidden)\b') { return 'AccessDenied' }
     if ($result.ErrorText -match 'x509:|tls:|certificate') {
@@ -703,16 +802,16 @@ function Set-NasRemote {
         return $true
     }
 
-    if ((Read-Host 'Otevřít průvodce Rclone pro profil nas:? [Y/N]') -ine 'y') {
+    if ((Read-Host 'Otevřít průvodce Rclone pro profil nas-webdav:? [Y/N]') -ine 'y') {
         Write-Host 'Nastavení zrušeno.'
         return $false
     }
     if (Get-NasRemote $Exe) {
         Write-Host 'Ponechte adresu a typ služby, pokud se nezměnily. Zadejte uživatelské jméno a nové heslo.'
-        $arguments = 'config update nas'
+        $arguments = 'config update nas-webdav'
     } else {
         Write-Host 'Zadejte existující HTTPS adresu WebDAV, typ služby, uživatelské jméno a heslo.'
-        $arguments = 'config create nas webdav'
+        $arguments = 'config create nas-webdav webdav'
     }
     # Inherit the console so prompts without a newline and hidden password input work.
     $startInfo = [Diagnostics.ProcessStartInfo]::new($Exe, "$arguments --all --no-output --ask-password=false")
@@ -721,12 +820,12 @@ function Set-NasRemote {
     $process = [Diagnostics.Process]::Start($startInfo)
     try {
         $process.WaitForExit()
-        if ($process.ExitCode -ne 0) { throw 'Průvodce Rclone nedokončil nastavení profilu nas:.' }
+        if ($process.ExitCode -ne 0) { throw 'Průvodce Rclone nedokončil nastavení profilu nas-webdav:.' }
     } finally { $process.Dispose() }
     try {
         if ((Get-NasRemoteAccess $Exe) -ne 'Ready') { throw 'Server odmítl přístup nebo profil chybí.' }
     } catch {
-        throw "Přístup po ukončení průvodce nebyl ověřen. Uložené nastavení můžete upravit volbou 7. $($_.Exception.Message)"
+        throw "Přístup po ukončení průvodce nebyl ověřen. Uložené nastavení můžete upravit volbou 10. $($_.Exception.Message)"
     }
     Write-Host 'Přístup k WebDAV byl ověřen. Běžící připojení načte nové údaje při příštím spuštění Rclone.'
     return $true
@@ -766,6 +865,8 @@ function Test-TaskSettings {
     param($Task)
     if (-not $Task) { return $false }
     $settings = $Task.Settings
+    # Unset intervals come back empty; treat them as a mismatch instead of failing.
+    if ([string]::IsNullOrEmpty($settings.RestartInterval) -or [string]::IsNullOrEmpty($settings.ExecutionTimeLimit)) { return $false }
     $Task.Actions[0].Execute -eq $wscriptPath -and $Task.Actions[0].Arguments -ceq ('"{0}"' -f $vbsPath) -and
         $Task.Principal.RunLevel -eq 'Limited' -and $Task.Triggers[0].Enabled -and
         $settings.RestartCount -eq $restartCount -and
@@ -812,7 +913,7 @@ function Install-NasDependencies {
     if (-not $missing.Count) { return }
 
     $names = $missing -join ', '
-    if (-not $Interactive) { throw "Chybí $names. Pro instalaci spusťte menu a zvolte 1." }
+    if (-not $Interactive) { throw "Chybí $names. Pro instalaci spusťte menu a zvolte $installChoice." }
     $winget = Get-Command winget.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $winget) {
         throw "WinGet není dostupný. Nainstalujte App Installer z Microsoft Store nebo doplňte $names ručně (https://rclone.org/downloads/ a https://winfsp.dev/rel/). Poté znovu otevřete správce."
@@ -824,10 +925,10 @@ function Install-NasDependencies {
         & $winget.Source install --id $id --exact --source winget --no-upgrade | Out-Host
         $code = $LASTEXITCODE
         Update-NasPath
-        if ($code -ne 0) { throw "WinGet nedokončil instalaci $id (kód $code). Zkontrolujte výpis výše a opakujte volbu 1." }
+        if ($code -ne 0) { throw "WinGet nedokončil instalaci $id (kód $code). Zkontrolujte výpis výše a opakujte volbu $installChoice." }
         if (($id -eq 'Rclone.Rclone' -and -not (Get-RcloneExe)) -or
             ($id -eq 'WinFsp.WinFsp' -and -not (Test-WinFsp))) {
-            throw "Po instalaci nelze ověřit $id. Pokud instalátor požaduje restart Windows, proveďte jej. Potom znovu spusťte správce a zvolte 1."
+            throw "Po instalaci nelze ověřit $id. Pokud instalátor požaduje restart Windows, proveďte jej. Potom znovu spusťte správce a zvolte $installChoice."
         }
     }
 }
@@ -865,9 +966,10 @@ function Install-Nas {
     if ((Test-DriveOccupied) -and -not $mounted) { throw "$drive je obsazeno cizí nebo neověřenou jednotkou." }
     $access = Get-NasRemoteAccess $exe
     if ($access -ne 'Ready') {
-        $reason = if ($access -eq 'Missing') { 'Profil nas: chybí.' }
+        $reason = if ($access -eq 'Missing') { "Profil ${remoteName}: chybí." }
         else { 'Server WebDAV odmítl přístup. Ověřte přihlašovací údaje a oprávnění.' }
-        if (-not $Interactive) { throw "$reason Nastavte přihlášení v menu volbou 7." }
+        $hint = if ($profileName -eq 'sftp') { "Vytvořte jej v menu volbou $installChoice." } else { 'Nastavte přihlášení v menu volbou 10.' }
+        if (-not $Interactive) { throw "$reason $hint" }
         Write-Warning $reason
         if (-not (Set-NasRemote $exe)) { return }
     }
@@ -933,10 +1035,6 @@ function Install-Nas {
         Write-Host "Instalace ověřena. Opakování po selhání: $restartCount pokusů po jedné minutě."
     } catch {
         $reason = $_.Exception.Message
-        if ($reason -like 'SSH capacity query failed before Rclone launch*') {
-            Write-Warning 'Nový VBS a naplánovaná úloha zůstaly nainstalované. Po obnovení SSH se připojení zkusí znovu; starý spouštěč s výchozí kapacitou nebyl obnoven.'
-            throw $reason
-        }
         try {
             $rollbackTask = Get-NasTask
             if ($startAttempted -and $rollbackTask) {
@@ -974,7 +1072,7 @@ function Install-Nas {
 }
 
 function Uninstall-Nas {
-    param($Task, $Launcher, [switch]$Complete)
+    param($Task, $Launcher)
     if ($Task -or ($Launcher -and $Launcher.Secret)) {
         Stop-Nas $Task $Launcher
     }
@@ -989,145 +1087,7 @@ function Uninstall-Nas {
         }
     }
     if ($Launcher -and $Launcher.Secret) { Remove-Item -LiteralPath $vbsPath }
-    if (-not $Complete) { Write-Host 'Odinstalace dokončena.' }
-}
-
-function Get-PurgeFiles {
-    param([string]$Path, [switch]$Directory)
-    if (-not (Test-Path -LiteralPath $Path)) { return }
-    $item = Get-Item -LiteralPath $Path -Force
-    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Odkaz v cestě: $Path" }
-    $parent = if ($item.PSIsContainer) { $item.Parent } else { $item.Directory }
-    for ($node = $parent; $node; $node = $node.Parent) {
-        if ($node.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-            throw "Nelze odstranit odkaz ani jeho obsah: $Path"
-        }
-    }
-    if ($item.PSIsContainer -ne [bool]$Directory) { throw "Neočekávaný typ položky: $Path" }
-    if ($Directory) {
-        foreach ($child in Get-ChildItem -LiteralPath $Path -Force) {
-            Get-PurgeFiles $child.FullName -Directory:$child.PSIsContainer
-        }
-    }
-    $item
-}
-
-function Get-PurgePlan {
-    param($Mount)
-    foreach ($root in $env:APPDATA, $env:LOCALAPPDATA, $env:USERPROFILE) {
-        if ($root -notmatch '^[A-Za-z]:\\' -or $root -match '^[NZ]:' -or
-            [IO.DriveInfo]::new($root).DriveType -ne 'Fixed') {
-            throw 'Kompletní odinstalace vyžaduje místní složky uživatele.'
-        }
-    }
-    foreach ($other in Get-CimInstance Win32_Process -Filter "Name='rclone.exe'") {
-        if (-not $Mount -or $other.ProcessId -ne $Mount.ProcessId) {
-            throw 'Běží další proces Rclone. Nejprve jej bezpečně ukončete.'
-        }
-    }
-    $config = Join-Path $env:APPDATA 'rclone\rclone.conf'
-    $cache = Join-Path $env:LOCALAPPDATA 'rclone'
-    $exe = Get-RcloneExe
-    $packages = @()
-    if ($exe) {
-        $paths = Invoke-RcloneCheck $exe 'config paths' -CaptureOutput
-        $lines = $paths.Output -split '\r?\n'
-        if ($paths.ExitCode -ne 0 -or "Config file: $config" -notin $lines -or
-            "Cache dir: $cache" -notin ($lines -replace '^Cache dir:\s+', 'Cache dir: ')) {
-            throw 'Nelze ověřit standardní cesty konfigurace a cache Rclone.'
-        }
-        $profiles = Invoke-RcloneCheck $exe 'listremotes --json' -CaptureOutput
-        if ($profiles.ExitCode -ne 0 -or $profiles.Output.Trim() -notmatch '^\[') {
-            throw 'Nelze ověřit profily Rclone.'
-        }
-        $all = @(foreach ($profile in ($profiles.Output | ConvertFrom-Json)) { $profile })
-        if ($all.Count -gt 1 -or ($all.Count -eq 1 -and ($all[0].name -cne 'nas' -or
-            $all[0].type -ne 'webdav' -or $all[0].source -ne 'file'))) {
-            throw 'Rclone obsahuje jiný profil. Kompletní odinstalace byla odmítnuta.'
-        }
-        $packages += 'Rclone.Rclone'
-    } elseif (Test-Path -LiteralPath $config) {
-        throw 'Bez Rclone nelze bezpečně ověřit obsah konfigurace. Obnovte Rclone v PATH.'
-    }
-    if (Test-WinFsp) { $packages += 'WinFsp.WinFsp' }
-    if ($packages.Count -and -not (Get-Command winget.exe -CommandType Application -ErrorAction SilentlyContinue)) {
-        throw 'Pro kompletní odinstalaci je potřeba WinGet.'
-    }
-    $files = @(
-        foreach ($folder in 'vfs\nas', 'vfsMeta\nas') {
-            Get-PurgeFiles (Join-Path $cache $folder) -Directory
-        }
-        Get-PurgeFiles $logPath
-        Get-PurgeFiles $config
-    )
-    $hash = if (Test-Path -LiteralPath $config) { (Get-FileHash -LiteralPath $config).Hash }
-    [pscustomobject]@{ Files = $files; Packages = $packages; Config = $config; Cache = $cache; Hash = $hash }
-}
-
-function Assert-PurgeCache {
-    param($Plan, $Mount)
-    if (-not $mount -and @($plan.Files | Where-Object {
-        -not $_.PSIsContainer -and $_.FullName -notin @($plan.Config, $logPath)
-    }).Count) {
-        throw 'Odpojená cache obsahuje soubory. Nejprve připojte NAS volbou 1 a dokončete uploady.'
-    }
-}
-
-function Uninstall-NasComplete {
-    param($Task, $Launcher)
-    $mount = Get-StoppableMount $Launcher
-    $plan = Get-PurgePlan $mount
-    Assert-PurgeCache $plan $mount
-    if ($Launcher -and -not $Launcher.Secret) { Write-Warning 'Původní ruční VBS zůstane zachován.' }
-    if (-not $Task -and -not $Launcher -and -not $plan.Files.Count -and -not $plan.Packages.Count) {
-        Write-Host 'Není co odinstalovat.'
-        return
-    }
-    if ($Task) { Write-Host "Odstraní se úloha $taskName." }
-    if ($Launcher -and $Launcher.Secret) { Write-Host "Odstraní se $vbsPath" }
-    if ($plan.Packages.Count) { Write-Host "Odinstalují se balíčky $($plan.Packages -join ', ')." }
-    Write-Host "Odstraní se existující profil nas: včetně přihlášení a konfigurace $($plan.Config)"
-    Write-Host "Odstraní se log $logPath a cache vfs\nas a vfsMeta\nas v $($plan.Cache)."
-    Write-Warning "Rclone a WinFsp mohou používat i jiné aplikace a uživatelé. Zavřete soubory na $drive a dokončete uploady."
-    $reply = [string](Read-Host 'Provést kompletní odinstalaci včetně konfigurace a přihlašovacích údajů? [Y/N]')
-    if ($reply.Trim() -ine 'y') {
-        Write-Host 'Akce zrušena.'
-        return
-    }
-    $current = Get-PurgePlan $mount
-    Assert-PurgeCache $current $mount
-    if ($mount) {
-        $live = Get-StoppableMount $Launcher
-        if (-not $live -or $live.ProcessId -ne $mount.ProcessId -or $live.CreationDate -ne $mount.CreationDate) {
-            throw 'Proces Rclone se změnil. Opakujte volbu 8.'
-        }
-    }
-    if ($current.Hash -ne $plan.Hash -or ($current.Packages -join ',') -ne ($plan.Packages -join ',')) {
-        throw 'Konfigurace se změnila. Opakujte volbu 8.'
-    }
-    Uninstall-Nas $Task $Launcher -Complete
-    $current = Get-PurgePlan $null
-    Assert-PurgeCache $current $mount
-    if ($current.Hash -ne $plan.Hash) { throw 'Konfigurace se změnila. Soubory zůstaly zachovány.' }
-    foreach ($file in $current.Files) {
-        if ($file.PSIsContainer) { [IO.Directory]::Delete($file.FullName, $false) }
-        else { [IO.File]::Delete($file.FullName) }
-    }
-    foreach ($id in $plan.Packages) {
-        & winget.exe uninstall --id $id --exact --source winget --disable-interactivity | Out-Host
-        $code = $LASTEXITCODE
-        Update-NasPath
-        if ($code -ne 0 -or ($id -eq 'Rclone.Rclone' -and (Get-RcloneExe)) -or
-            ($id -eq 'WinFsp.WinFsp' -and (Test-WinFsp))) {
-            throw "Odinstalaci $id nelze potvrdit (kód $code). Zkontrolujte zbývající programy v menu."
-        }
-    }
-    $remaining = Get-PurgePlan $null
-    $remainingLauncher = Get-Launcher
-    if ((Get-NasTask) -or ($remainingLauncher -and $remainingLauncher.Secret) -or $remaining.Files.Count -or $remaining.Packages.Count) {
-        throw 'Některé součásti zůstaly v systému. Zkontrolujte stav.'
-    }
-    Write-Host 'Kompletní odinstalace dokončena.'
+    Write-Host "Odinstalace $taskName dokončena."
 }
 
 function Show-Status {
@@ -1177,7 +1137,11 @@ function Show-Status {
     Write-Host ('Log:'.PadRight(38)) -NoNewline; Write-Host $logPath -ForegroundColor Gray
     if (Test-Path -LiteralPath $logPath -PathType Leaf) {
         $lines = @(Get-Content -LiteralPath $logPath -Encoding UTF8 -Tail 20)
-        $errors = @($lines | Where-Object { $_ -match '^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d (ERROR|CRITICAL|Fatal error):' }).Count
+        # Rclone pads the level (for example "ERROR :"). Skip the harmless notice about the mount root symlink.
+        $errors = @($lines | Where-Object {
+            $_ -match '^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d (ERROR|CRITICAL|Fatal error)\s*:' -and
+            $_ -notmatch 'symlinks not supported without the --links flag'
+        }).Count
         Write-Host ('Chyby v posledních {0} řádcích:' -f $lines.Count).PadRight(38) -NoNewline
         Write-Host $errors -ForegroundColor $(if ($errors) { 'Red' } else { 'Green' })
         Write-Host ('Zobrazit log:'.PadRight(38)) -NoNewline
@@ -1194,35 +1158,47 @@ function Invoke-NasAction {
         Show-Status
         return
     }
-    if ($Command -eq 'uninstall' -and -not $UninstallConfirmed) {
-        throw "Odinstalaci potvrďte v menu nebo příkazem & '.\nas mount.ps1' uninstall -ConfirmUninstall."
+    if ($Command -in @('uninstall', 'uninstall-all') -and -not $UninstallConfirmed) {
+        throw "Odinstalaci potvrďte v menu nebo příkazem & '.\mount manager.ps1' uninstall -ConfirmUninstall."
     }
     $mutex = [Threading.Mutex]::new($false, ('Global\RcloneNas-' + $identity.User.Value))
     $locked = $false
     try {
         try { $locked = $mutex.WaitOne(0) }
         catch [Threading.AbandonedMutexException] { $locked = $true }
-        if (-not $locked) { throw 'Jiný příkaz nas mount.ps1 právě mění konfiguraci nebo připojení.' }
+        if (-not $locked) { throw 'Jiný příkaz mount manager.ps1 právě mění konfiguraci nebo připojení.' }
         if ($Command -eq 'configure') {
             $exe = Get-RcloneExe
             if (-not $exe) { throw 'rclone.exe nebyl nalezen v PATH nebo jeho soubor neexistuje.' }
             $null = Set-NasRemote $exe
             return
         }
+        if ($Command -eq 'uninstall-all') {
+            # Stop both mounts first so a failed stop prevents every destructive step.
+            foreach ($mountProfile in 'webdav', 'sftp') {
+                Set-MountProfile $mountProfile
+                $task = Get-NasTask; $launcher = Get-Launcher
+                Assert-TaskOwnership $task $launcher
+                Stop-Nas $task $launcher
+            }
+            foreach ($mountProfile in 'webdav', 'sftp') {
+                Set-MountProfile $mountProfile
+                $task = Get-NasTask; $launcher = Get-Launcher
+                Assert-TaskOwnership $task $launcher
+                Uninstall-Nas $task $launcher
+            }
+            return
+        }
         $task = Get-NasTask
         $launcher = Get-Launcher
         Assert-TaskOwnership $task $launcher
         switch ($Command) {
-            'purge' {
-                if (-not $Interactive) { throw 'Kompletní odinstalace vyžaduje volbu 8 v menu.' }
-                Uninstall-NasComplete $task $launcher
-            }
             'install'   { Install-Nas $task $launcher -Interactive:$Interactive }
             'uninstall' { Uninstall-Nas $task $launcher }
             'start'     { Start-Nas $task $launcher }
             'stop'      { Stop-Nas $task $launcher }
             'restart'   {
-                if (-not $task) { throw 'Nejprve spusťte install.' }
+                if (-not $task) { throw "Nejprve nainstalujte připojení volbou $installChoice." }
                 Stop-Nas $task $launcher
                 Start-Nas (Get-NasTask) $launcher
             }
@@ -1260,7 +1236,10 @@ function Show-MenuStatus {
                     Assert-TaskOwnership $task $launcher
                     $installation = if (Test-Path -LiteralPath $launcher.Exe -PathType Leaf) {
                         'Nainstalováno'
-                    } else { 'Neúplná konfigurace' }
+                    } else {
+                        $warnings.Add("Rclone uvedený ve VBS už neexistuje (pravděpodobně po aktualizaci). Spouštěč použije rclone.exe z PATH; cestu aktualizujte volbou $installChoice.")
+                        'Neúplná konfigurace'
+                    }
                     $autoStart = if ($task.State -ne 'Disabled' -and $task.Settings.Enabled -and $task.Triggers[0].Enabled) {
                         'Zapnuto'
                     } else { 'Vypnuto' }
@@ -1308,7 +1287,7 @@ function Show-MenuStatus {
     } catch { $warnings.Add("Stav jednotky $drive nelze ověřit. " + $_.Exception.Message) }
 
     if (-not $MenuProfile) {
-        Write-Host "`n=== NAS Manager ===`n" -ForegroundColor Cyan
+        Write-Host "`n=== Mount Manager ===`n" -ForegroundColor Cyan
         Show-NasDependencies
     }
     if ($SectionName) {
@@ -1328,6 +1307,36 @@ function Show-MenuStatus {
     foreach ($warning in $warnings) { Write-Warning $warning }
 }
 
+function Show-Logo {
+    $pixels = @(
+        '####++++.####++.###.++.####++.####++......####++++.##++++.####++.##++++.###+++.###+++.##++++'
+        '....+.++.###.++.###.++.....++..##+............+.++.....++.....++.....++.##+....##+.++.....++'
+        '###.+.++.###.++.##+.++.###.++..##+........###.+.++.##+.++.###.++.##+.++.##+.++.##++...##+.++'
+        '##+.+.++.##+.++.##+.++.##+.++..#++........##+.+.++.###+++.##+.++.###+++.##+..+.#++..+.#++++.'
+        '#++.+.++.#+++++.#+++++.#++.++..#++........#++.+.++.#++.++.#++.++.#++.++.##++++.#+++++.#++.++'
+        '............................................................................................'
+    )
+    $colors = @{ '#' = 'Red'; '+' = 'DarkRed' }
+    $upper = [string][char]0x2580   # upper half block
+    $lower = [string][char]0x2584   # lower half block
+    $full  = [string][char]0x2588   # full block
+
+    # Two pixel rows make one text row.
+    for ($y = 0; $y -lt $pixels.Count; $y += 2) {
+        for ($x = 0; $x -lt $pixels[$y].Length; $x++) {
+            $top    = $colors[[string]$pixels[$y][$x]]
+            $bottom = $colors[[string]$pixels[$y + 1][$x]]
+
+            if (-not $top -and -not $bottom) { Write-Host ' ' -NoNewline }
+            elseif (-not $bottom)            { Write-Host $upper -NoNewline -ForegroundColor $top }
+            elseif (-not $top)               { Write-Host $lower -NoNewline -ForegroundColor $bottom }
+            elseif ($top -eq $bottom)        { Write-Host $full -NoNewline -ForegroundColor $top }
+            else { Write-Host $upper -NoNewline -ForegroundColor $top -BackgroundColor $bottom }
+        }
+        Write-Host ''
+    }
+}
+
 function Show-NasMenu {
     $commands = @{
         '1' = 'install-sftp'
@@ -1343,7 +1352,9 @@ function Show-NasMenu {
         '11' = 'uninstall-all'
     }
     while ($true) {
-        Write-Host "`n========== NAS Manager ==========`n" -ForegroundColor Cyan
+        Write-Host
+        Show-Logo
+        Write-Host
         Set-MountProfile 'sftp'
         Show-NasDependencies
         Write-Host
@@ -1374,9 +1385,9 @@ function Show-NasMenu {
             continue
         }
         if ($choice.Trim() -eq '9') {
-            foreach ($profile in 'webdav','sftp') {
-                Set-MountProfile $profile
-                Write-Host "`n--- $($profile.ToUpperInvariant()) ($drive) ---" -ForegroundColor Cyan
+            foreach ($mountProfile in 'sftp','webdav') {
+                Set-MountProfile $mountProfile
+                Write-Host "`n--- $($mountProfile.ToUpperInvariant()) ($drive) ---" -ForegroundColor Cyan
                 try { Show-Status } catch { Write-Warning $_.Exception.Message }
             }
             Write-Host
@@ -1387,18 +1398,7 @@ function Show-NasMenu {
             Write-Warning 'Odstraní obě naplánované úlohy a vlastní spouštěče. Rclone, přihlašovací údaje, logy a cache zůstanou zachovány.'
             if ((Read-Host 'Pokračovat? [Y/N]') -ine 'y') { continue }
             try {
-                foreach ($profile in 'webdav','sftp') {
-                    Set-MountProfile $profile
-                    $task = Get-NasTask; $launcher = Get-Launcher
-                    Assert-TaskOwnership $task $launcher
-                    Stop-Nas $task $launcher
-                }
-                foreach ($profile in 'webdav','sftp') {
-                    Set-MountProfile $profile
-                    $task = Get-NasTask; $launcher = Get-Launcher
-                    Assert-TaskOwnership $task $launcher
-                    if ($task -or ($launcher -and $launcher.Secret)) { Uninstall-Nas $task $launcher }
-                }
+                Invoke-NasAction 'uninstall-all' -Interactive -UninstallConfirmed
                 Write-Host 'Obě automatizace byly odstraněny.'
             } catch { Write-Warning ('Odinstalace byla zastavena. ' + $_.Exception.Message) }
             $null = Read-Host 'Stiskněte Enter pro návrat do menu'
@@ -1422,7 +1422,7 @@ function Show-NasMenu {
                 { $_ -like 'stop*' } { "Odpojit NAS na ${drive}? [Y/N]" }
                 default { "Odpojit a znovu připojit NAS na ${drive}? [Y/N]" }
             }
-            $reply = [string](Read-Host $question)
+            $reply = "$(Read-Host $question)"
             if ($reply.Trim() -ine 'y') {
                 Write-Host 'Akce zrušena.'
                 continue
@@ -1439,9 +1439,14 @@ try {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
     if ($PSBoundParameters.ContainsKey('Action')) {
-        if ($Action -match '^(stop|restart)(-sftp)?$' -or ($Action -eq 'uninstall' -and $ConfirmUninstall)) {
-            $actionDrive = if ($Action -like '*-sftp') { 'M:' } else { 'N:' }
+        $actionDrive = if ($Action -like '*-sftp') { 'M:' } else { 'N:' }
+        if ($Action -match '^(stop|restart)(-sftp)?$' -or ($Action -match '^uninstall(-sftp)?$' -and $ConfirmUninstall)) {
             Write-Warning "Zavřete soubory na $actionDrive a počkejte na dokončení zápisů a uploadů."
+        }
+        if ($Action -match '^(stop|restart)(-sftp)?$' -and -not $ConfirmStop) {
+            # Read-Host fails without a console, which safely aborts the risky action.
+            $reply = "$(Read-Host "Odpojit NAS na ${actionDrive}? [Y/N]")"
+            if ($reply.Trim() -ine 'y') { throw 'Akce zrušena.' }
         }
         Invoke-NasAction $Action -UninstallConfirmed:$ConfirmUninstall
     } else {
