@@ -14,9 +14,10 @@
 - Úloha: `Rclone NAS` v kořenové složce Plánovače, interaktivní relace aktuálního uživatele, bez zvýšení oprávnění.
 - Spouštěč úlohy pouze: `wscript.exe "<cesta k rclone-mount.vbs>"`.
 - Rclone spouštět přes VBS: `shell.Run(Chr(34) & exe & Chr(34) & " " & args, 0, True)`.
-- WebDAV mount parametry zahrnují `--network-mode`: `mount nas-webdav: N: --network-mode --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS-WEBDAV --file-perms 0777 --dir-perms 0777 --log-file "<log>" --log-level INFO`.
-- Samostatný SFTP mount používá `mount nas-sftp-remote:/srv/storage M: --network-mode --no-console --vfs-cache-mode full --file-perms 0777 --dir-perms 0777 --volname NAS-SFTP --log-file "<sftp log>" --log-level INFO`; jeho log a cache jsou oddělené. `disable_hashcheck = true` zůstává v profilu Rclone.
+- WebDAV mount parametry zahrnují `--network-mode`: `mount nas-webdav: N: --network-mode --dir-cache-time 10s --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS-WEBDAV --file-perms 0777 --dir-perms 0777 --log-file "<log>" --log-level INFO`.
+- Samostatný SFTP mount používá `mount nas-sftp:/srv/storage M: --network-mode --dir-cache-time 10s --no-console --vfs-cache-mode full --file-perms 0777 --dir-perms 0777 --volname NAS-SFTP --log-file "<sftp log>" --log-level INFO`; jeho log a cache jsou oddělené. `disable_hashcheck = true` zůstává v profilu Rclone.
 - `--network-mode` musí být přítomen právě jednou v každém nově generovaném mount příkazu, včetně VBS pro ruční, restartované i automatické spuštění.
+- `--dir-cache-time 10s` (hodnota definovaná ve skriptu na jednom místě) musí být přítomen právě jednou v obou generovaných mount příkazech. VBS a proces bez něj jsou vlastní zastaralá konfigurace, ne cizí; instalace parametr doplní do VBS, ale běžící mount kvůli němu sama nerestartuje. Nepřidávat `--poll-interval` (WebDAV ani SFTP polling nepodporují).
 
 ## Instalace
 

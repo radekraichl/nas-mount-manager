@@ -16,28 +16,44 @@ $restartCount = 255
 $timeoutSeconds = 45
 $capacityTimeoutSeconds = 15
 $logRotateBytes = 10MB
+# WebDAV and SFTP cannot poll for changes, so a short directory cache shows files created via SMB quickly.
+$dirCacheTime = '10s'
+$dirCacheArg = '--dir-cache-time ' + $dirCacheTime
+
+function Get-DirCacheState {
+    param([string]$CommandLine)
+    if ($CommandLine -cmatch '(?:^|\s)--dir-cache-time(?:\s+|=)(\S+)') {
+        if ($Matches[1] -ceq $dirCacheTime) { return "Používá se ($dirCacheTime)" }
+        return "Jiná hodnota ($($Matches[1]))"
+    }
+    return 'Chybí'
+}
 
 function Set-MountProfile {
     param([ValidateSet('webdav','sftp')][string]$Name)
     $script:profileName = $Name
     if ($Name -eq 'sftp') {
         $script:taskName = 'Rclone NAS SFTP'
+        $script:mountLabel = 'NAS-SFTP'
         $script:vbsPath = Join-Path $env:USERPROFILE 'rclone-sftp-mount.vbs'
         $script:logPath = Join-Path $env:USERPROFILE 'rclone-sftp.log'
-        $script:remoteName = 'nas-sftp-remote'
+        $script:remoteName = 'nas-sftp'
+        $script:legacyRemoteNames = @('nas-sftp-remote')
         $script:drive = 'M:'
         $script:volumeName = 'NAS-SFTP'
-        $script:mountArgs = 'mount nas-sftp-remote:/srv/storage M: --network-mode --no-console --vfs-cache-mode full --file-perms 0777 --dir-perms 0777 --volname NAS-SFTP --log-file "{0}" --log-level INFO' -f $script:logPath
+        $script:mountArgs = 'mount nas-sftp:/srv/storage M: --network-mode {1} --no-console --vfs-cache-mode full --file-perms 0777 --dir-perms 0777 --volname NAS-SFTP --log-file "{0}" --log-level INFO' -f $script:logPath, $dirCacheArg
         $script:capacityEnabled = $false
         $script:installChoice = '1'
     } else {
         $script:taskName = 'Rclone NAS'
+        $script:mountLabel = 'NAS-WEBDAV'
         $script:vbsPath = Join-Path $env:USERPROFILE 'rclone-mount.vbs'
         $script:logPath = Join-Path $env:USERPROFILE 'rclone-nas.log'
         $script:remoteName = 'nas-webdav'
+        $script:legacyRemoteNames = @('nas')
         $script:drive = 'N:'
         $script:volumeName = 'NAS-WEBDAV'
-        $script:mountArgs = 'mount nas-webdav: N: --network-mode --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS-WEBDAV --file-perms 0777 --dir-perms 0777 --log-file "{0}" --log-level INFO' -f $script:logPath
+        $script:mountArgs = 'mount nas-webdav: N: --network-mode {1} --no-console --vfs-cache-mode full --vfs-cache-max-size 5G --vfs-cache-max-age 24h --volname NAS-WEBDAV --file-perms 0777 --dir-perms 0777 --log-file "{0}" --log-level INFO' -f $script:logPath, $dirCacheArg
         $script:capacityEnabled = $true
         $script:installChoice = '5'
     }
@@ -54,8 +70,15 @@ function Set-MountProfile {
             $script:acceptedMountArgs += $priorLabelArgs.Replace('"' + $script:logPath + '"', $script:logPath)
             $script:acceptedMountArgs += $priorLabelArgs.Replace(' --network-mode', '').Replace('"' + $script:logPath + '"', $script:logPath)
         }
+    }
+    # Launchers and processes created before --dir-cache-time was added are outdated, not foreign.
+    $script:acceptedMountArgs += @($script:acceptedMountArgs | ForEach-Object { $_.Replace(' ' + $dirCacheArg, '') })
+    if ($Name -eq 'webdav') {
         # Recognize launchers created before the remote was renamed from nas: to nas-webdav:.
         $script:acceptedMountArgs += @($script:acceptedMountArgs | ForEach-Object { $_.Replace('mount nas-webdav: ', 'mount nas: ') })
+    } else {
+        # Recognize launchers created before the remote was renamed from nas-sftp-remote: to nas-sftp:.
+        $script:acceptedMountArgs += @($script:acceptedMountArgs | ForEach-Object { $_.Replace('mount nas-sftp:/', 'mount nas-sftp-remote:/') })
     }
 }
 Set-MountProfile 'webdav'
@@ -395,7 +418,9 @@ function Get-Launcher {
             throw [IO.InvalidDataException]::new('Neznámý port místního řízení ve VBS.')
         }
     }
-    $expected = foreach ($variant in $acceptedMountArgs) {
+    # Only variants whose exact args line is present can match; the full comparison below stays strict.
+    $candidateArgs = @($acceptedMountArgs | Where-Object { $body.Contains('args = ' + (ConvertTo-VbsString $_)) })
+    $expected = foreach ($variant in $candidateArgs) {
         foreach ($candidate in @(
             (New-LauncherText -Exe $exe -Secret $secret -Port $port -Arguments $variant)
             (New-LegacyLauncherText -Exe $exe -Secret $secret -Port $port -Arguments $variant)
@@ -444,7 +469,8 @@ function Assert-TaskOwnership {
 
 function Get-MountProcesses {
     # Match the mount command in this session, then verify its user SID.
-    $pattern = '^\s*(?:"[^"]+"|\S+)\s+mount\s+"?' + [regex]::Escape(($remoteName + $(if ($profileName -eq 'sftp') { ':/srv/storage' } else { ':' }))) + '"?\s+"?' + [regex]::Escape($drive) + '"?(?:\s|$)'
+    $remotePattern = (@($remoteName) + $legacyRemoteNames | ForEach-Object { [regex]::Escape($_) }) -join '|'
+    $pattern = '^\s*(?:"[^"]+"|\S+)\s+mount\s+"?(?:' + $remotePattern + ')' + [regex]::Escape($(if ($profileName -eq 'sftp') { ':/srv/storage' } else { ':' })) + '"?\s+"?' + [regex]::Escape($drive) + '"?(?:\s|$)'
     foreach ($process in Get-CimInstance Win32_Process -Filter "Name='rclone.exe' AND SessionId=$sessionId") {
         if (-not $process.CommandLine) {
             Start-Sleep -Milliseconds 100
@@ -581,7 +607,7 @@ function Start-Nas {
             if ($Task.State -eq 'Disabled') {
                 Enable-ScheduledTask -TaskName $taskName -TaskPath $taskPath | Out-Null
             }
-            Write-Host "NAS už je připojen na $drive."
+            Write-Host "$mountLabel už je připojen na $drive."
             return
         }
         throw "$drive je obsazeno a nelze je ověřit jako připojení NAS."
@@ -604,7 +630,7 @@ function Start-Nas {
             if ($Launcher.Secret) {
                 Assert-RcProcess $process $Launcher
             }
-            Write-Host "NAS je dostupný na $drive (PID $($process.ProcessId))."
+            Write-Host "$mountLabel je dostupný na $drive (PID $($process.ProcessId))."
             return
         }
         Start-Sleep -Milliseconds 500
@@ -625,7 +651,7 @@ function Get-StoppableMount {
 }
 
 function Stop-Nas {
-    param($Task, $Launcher)
+    param($Task, $Launcher, [switch]$Quiet)
     $process = Get-StoppableMount $Launcher
     $wasEnabled = $Task -and $Task.State -ne 'Disabled'
     if ($wasEnabled) {
@@ -643,8 +669,9 @@ function Stop-Nas {
             do {
                 $stats = Invoke-NasRc $Launcher 'vfs/stats'
                 $cache = $stats.diskCache
-                $expectedFs = $remoteName + $(if ($profileName -eq 'sftp') { ':/srv/storage' } else { ':' })
-                if ($stats.fs -ne $expectedFs -or $null -eq $cache.erroredFiles -or
+                $fsSuffix = if ($profileName -eq 'sftp') { ':/srv/storage' } else { ':' }
+                $expectedFs = @(@($remoteName) + $legacyRemoteNames | ForEach-Object { $_ + $fsSuffix })
+                if ($stats.fs -notin $expectedFs -or $null -eq $cache.erroredFiles -or
                     $null -eq $cache.uploadsInProgress -or $null -eq $cache.uploadsQueued) {
                     throw "Stav cache pro ${remoteName}: nelze ověřit."
                 }
@@ -662,7 +689,7 @@ function Stop-Nas {
                 -not (Test-LauncherRunning) -and
                 (-not $activeTask -or $activeTask.State -notin @('Running', 'Queued'))) {
                 $stopped = $true
-                Write-Host "$drive je odpojeno a odpovídající proces neběží."
+                if (-not $Quiet) { Write-Host "$mountLabel ($drive) je odpojen a odpovídající proces neběží." }
                 return
             }
             Start-Sleep -Milliseconds 500
@@ -795,7 +822,7 @@ function Set-NasRemote {
         foreach ($alias in 'oracle','nas-remote') {
             if ($text -notmatch ('(?im)^\s*Host\s+(?:[^#\r\n]*\s)?' + [regex]::Escape($alias) + '(?:\s|$)')) { throw "V SSH konfiguraci chybí alias $alias. Soubor nebyl změněn." }
         }
-        $create = 'config create nas-sftp-remote sftp host nas-remote user ubuntu port 22 shell_type unix ssh "ssh nas-remote" disable_hashcheck true'
+        $create = 'config create nas-sftp sftp host nas-remote user ubuntu port 22 shell_type unix ssh "ssh nas-remote" disable_hashcheck true'
         $result = Invoke-RcloneCheck $Exe $create
         if ($result.ExitCode -ne 0 -or (Get-NasRemoteAccess $Exe) -ne 'Ready') { throw 'Nelze vytvořit nebo ověřit profil SFTP.' }
         Write-Host 'Profil SFTP byl vytvořen a SSH přístup k /srv/storage ověřen.'
@@ -936,8 +963,8 @@ function Install-NasDependencies {
 function Write-MenuStatus {
     param([string]$Label, [string]$Value)
     $color = switch -Regex ($Value) {
-        '^(Nainstalováno|Nastaveno|Zapnuto|Running|Připojen)$|^Běží ' { 'Green'; break }
-        '^(Neúplná konfigurace|Obsazen|Nelze ověřit)' { 'Red'; break }
+        '^(Nainstalováno|Nastaveno|Zapnuto|Running|Připojen)$|^Běží |^Používá se' { 'Green'; break }
+        '^(Neúplná konfigurace|Obsazen|Nelze ověřit|Jiná hodnota)' { 'Red'; break }
         default { 'Yellow' }
     }
     Write-Host $Label.PadRight(24) -NoNewline
@@ -984,13 +1011,24 @@ function Install-Nas {
         } finally { $random.Dispose() }
     }
     $port = Get-InstallPort $Launcher $process
-    Write-Host "Místní řízení Rclone: 127.0.0.1:$port"
+    Write-Host "Místní řízení Rclone pro ${mountLabel}: 127.0.0.1:$port"
     $content = New-LauncherText -Exe $exe -Secret $secret -Port $port
     $changeFile = -not $Launcher -or $Launcher.Text -cne $content
     $changeTask = -not (Test-TaskSettings $Task)
     $requiresNetworkModeRestart = $mounted -and $process.CommandLine -notmatch '(?:^|\s)--network-mode(?:\s|$)'
+    # A missing --dir-cache-time alone never restarts a running mount; the user restarts it when convenient.
+    $dirCacheNotice = if ($mounted -and -not $requiresNetworkModeRestart -and
+        (Get-DirCacheState $process.CommandLine) -ne "Používá se ($dirCacheTime)") {
+        if ($Launcher -and $Launcher.Secret) {
+            "Běžící připojení nepoužívá $dirCacheArg. Změna se projeví po restartu připojení (příkaz restart$(if ($profileName -eq 'sftp') { '-sftp' }))."
+        } else {
+            # A mount without local RC cannot be restarted safely by this manager.
+            "Běžící připojení nepoužívá $dirCacheArg. Změna se projeví po odhlášení z Windows a novém přihlášení."
+        }
+    }
     if (-not $changeFile -and -not $changeTask) {
         Start-Nas $Task $Launcher
+        if ($dirCacheNotice) { Write-Host $dirCacheNotice -ForegroundColor Yellow }
         return
     }
 
@@ -1032,7 +1070,8 @@ function Install-Nas {
         if ($mounted -and -not $requiresNetworkModeRestart -and (-not $Launcher -or -not $Launcher.Secret -or $Launcher.Exe -ne $exe)) {
             Write-Host 'Běžící připojení zůstalo aktivní. Nový VBS se použije při příštím spuštění úlohy.'
         }
-        Write-Host "Instalace ověřena. Opakování po selhání: $restartCount pokusů po jedné minutě."
+        if ($dirCacheNotice) { Write-Host $dirCacheNotice -ForegroundColor Yellow }
+        Write-Host "Instalace $mountLabel ověřena. Opakování po selhání: $restartCount pokusů po jedné minutě."
     } catch {
         $reason = $_.Exception.Message
         try {
@@ -1072,9 +1111,10 @@ function Install-Nas {
 }
 
 function Uninstall-Nas {
-    param($Task, $Launcher)
+    param($Task, $Launcher, [switch]$AlreadyStopped)
     if ($Task -or ($Launcher -and $Launcher.Secret)) {
-        Stop-Nas $Task $Launcher
+        # Re-verify even after a preceding stop; only the duplicate success message is suppressed.
+        Stop-Nas $Task $Launcher -Quiet:$AlreadyStopped
     }
     if ($Task) {
         try {
@@ -1087,7 +1127,7 @@ function Uninstall-Nas {
         }
     }
     if ($Launcher -and $Launcher.Secret) { Remove-Item -LiteralPath $vbsPath }
-    Write-Host "Odinstalace $taskName dokončena."
+    Write-Host "Odinstalace $mountLabel (úloha $taskName) dokončena."
 }
 
 function Show-Status {
@@ -1130,6 +1170,13 @@ function Show-Status {
     $networkModeState = if (-not $processes.Count) { 'Proces neběží' } elseif ($processes | Where-Object { $_.CommandLine -notmatch '(?:^|\s)--network-mode(?:\s|$)' }) { 'Chybí' } else { 'Používá se' }
     Write-Host ('Parametr --network-mode:'.PadRight(38)) -NoNewline
     Write-Host $networkModeState -ForegroundColor $(if ($networkModeState -eq 'Používá se') { 'Green' } elseif ($networkModeState -eq 'Chybí') { 'Red' } else { 'Yellow' })
+    $dirCacheStates = @($processes | ForEach-Object { Get-DirCacheState $_.CommandLine } | Select-Object -Unique)
+    $dirCacheState = if (-not $processes.Count) { 'Proces neběží' } elseif ($dirCacheStates.Count -eq 1) { $dirCacheStates[0] } else { $dirCacheStates -join ', ' }
+    Write-Host ('Parametr --dir-cache-time:'.PadRight(38)) -NoNewline
+    Write-Host $dirCacheState -ForegroundColor $(if ($dirCacheState -ceq "Používá se ($dirCacheTime)") { 'Green' } elseif ($dirCacheState -eq 'Proces neběží') { 'Yellow' } else { 'Red' })
+    if ($processes.Count -and $dirCacheState -cne "Používá se ($dirCacheTime)") {
+        Write-Host "Změna adresářů provedená mimo $drive (např. přes Z:) se může projevit se zpožděním (výchozí cache adresářů je 5 minut). Spusťte install$(if ($profileName -eq 'sftp') { '-sftp' }) a potom restart$(if ($profileName -eq 'sftp') { '-sftp' })." -ForegroundColor Yellow
+    }
     $occupied = Test-DriveOccupied
     $mounted = Test-NasDrive
     Write-Host (('Disk {0}' -f $drive).PadRight(38)) -NoNewline
@@ -1175,17 +1222,37 @@ function Invoke-NasAction {
         }
         if ($Command -eq 'uninstall-all') {
             # Stop both mounts first so a failed stop prevents every destructive step.
-            foreach ($mountProfile in 'webdav', 'sftp') {
-                Set-MountProfile $mountProfile
-                $task = Get-NasTask; $launcher = Get-Launcher
-                Assert-TaskOwnership $task $launcher
-                Stop-Nas $task $launcher
+            $stoppedMounts = [Collections.Generic.List[object]]::new()
+            try {
+                foreach ($mountProfile in 'webdav', 'sftp') {
+                    Set-MountProfile $mountProfile
+                    $task = Get-NasTask; $launcher = Get-Launcher
+                    Assert-TaskOwnership $task $launcher
+                    # A profile that is not installed has nothing to stop; its drive letter may belong to another device.
+                    if (-not $task -and -not ($launcher -and $launcher.Secret)) { continue }
+                    $wasRunning = [bool](Get-OwnedMount $launcher)
+                    Stop-Nas $task $launcher
+                    $stoppedMounts.Add([pscustomobject]@{ Profile = $mountProfile; Task = $task; Launcher = $launcher; WasRunning = $wasRunning })
+                }
+            } catch {
+                $reason = $_.Exception.Message
+                # Restore mounts that were already stopped by this uninstall.
+                foreach ($stopped in $stoppedMounts) {
+                    try {
+                        Set-MountProfile $stopped.Profile
+                        if ($stopped.Task -and $stopped.Task.State -ne 'Disabled') {
+                            if ($stopped.WasRunning) { Start-Nas (Get-NasTask) $stopped.Launcher }
+                            else { Enable-ScheduledTask -TaskName $taskName -TaskPath $taskPath | Out-Null }
+                        }
+                    } catch { Write-Warning ("Připojení $mountLabel se nepodařilo obnovit. Spusťte status. " + $_.Exception.Message) }
+                }
+                throw $reason
             }
             foreach ($mountProfile in 'webdav', 'sftp') {
                 Set-MountProfile $mountProfile
                 $task = Get-NasTask; $launcher = Get-Launcher
                 Assert-TaskOwnership $task $launcher
-                Uninstall-Nas $task $launcher
+                Uninstall-Nas $task $launcher -AlreadyStopped
             }
             return
         }
@@ -1218,6 +1285,7 @@ function Show-MenuStatus {
     $autoStart = 'Neznámý stav'
     $processState = 'Neznámý stav'
     $networkModeState = 'Neznámý stav'
+    $dirCacheState = 'Neznámý stav'
     $driveState = 'Neznámý stav'
     $profileState = 'Neověřeno'
     $warnings = [Collections.Generic.List[string]]::new()
@@ -1263,6 +1331,7 @@ function Show-MenuStatus {
         $process = Get-OwnedMount $launcher
         $processState = if ($process) { "Běží (PID $($process.ProcessId))" } else { 'Neběží' }
         $networkModeState = if (-not $process) { 'Proces neběží' } elseif ($process.CommandLine -match '(?:^|\s)--network-mode(?:\s|$)') { 'Používá se' } else { 'Chybí' }
+        $dirCacheState = if (-not $process) { 'Proces neběží' } else { Get-DirCacheState $process.CommandLine }
     } catch { $warnings.Add('Proces NASu nelze ověřit. ' + $_.Exception.Message) }
 
     try {
@@ -1304,6 +1373,7 @@ function Show-MenuStatus {
     Write-MenuStatus 'Naplánovaná úloha:' $taskState
     Write-MenuStatus 'Proces Rclone:' $processState
     Write-MenuStatus '--network-mode:' $networkModeState
+    Write-MenuStatus '--dir-cache-time:' $dirCacheState
     foreach ($warning in $warnings) { Write-Warning $warning }
 }
 
